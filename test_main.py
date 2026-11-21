@@ -16,7 +16,7 @@ class WebhookTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(main.os.environ, META_APP_SECRET='secret', META_PHONE_NUMBER_ID='123',
                                      META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify',
-                                     AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID='', SHEETS_SCRIPT_URL='', SHEETS_SECRET=''))
+                                     AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID='', SHEETS_SCRIPT_URL='', SHEETS_SECRET='', TURSO_DATABASE_URL='', TURSO_AUTH_TOKEN=''))
         with main.audit.database() as db:
             db.executemany('INSERT INTO consent(phone,accepted) VALUES(?,1)', [('456',), ('789',)])
         self.http = self.enterContext(patch('main.urlopen'))
@@ -176,6 +176,35 @@ class WebhookTest(unittest.TestCase):
         with patch.dict(main.os.environ, META_APP_SECRET=''):
             self.assertEqual(self.post()[0], '503 Service Unavailable')
             self.http.assert_not_called()
+
+    @patch.dict(main.os.environ, TURSO_DATABASE_URL='libsql://demo.turso.io', TURSO_AUTH_TOKEN='test')
+    @patch('main.ask', return_value='cuatro')
+    def test_turso_cloud_register(self, ask):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+
+        def pipeline(req, timeout):
+            self.assertEqual(req.full_url, 'https://demo.turso.io/v2/pipeline')
+            stmt = json.loads(req.data)['requests'][0]['stmt']
+            rows = db.execute(stmt['sql'], [arg['value'] for arg in stmt['args']]).fetchall()
+            def encode(v):
+                if v is None:
+                    return {'type':'null'}
+                return {'type':'integer' if isinstance(v, int) else 'text', 'value':str(v)}
+            result = {'rows': [[encode(v) for v in row] for row in rows]}
+            return io.BytesIO(json.dumps({'results':[{'type':'ok','response':{'type':'execute','result':result}}]}).encode())
+
+        with patch('audit.urlopen', side_effect=pipeline), patch('audit.storage_folder', side_effect=AssertionError):
+            main.audit.initialize()
+            self.post('primer mensaje')
+            self.post('CONFIRMO', mid='2')
+            self.post('dos más dos', mid='3')
+            main.processed.clear()
+            self.post('dos más dos', mid='3')
+            ask.assert_called_once()
+            with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
+                sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                self.assertEqual([n.text for n in sheet.findall('.//{*}t')], ['Número','Prompt','Respuesta','456','dos más dos','cuatro'])
 
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32, REPORT_ADMIN_PHONE='15550001111, 15550001112')
     @patch('sheets.call')

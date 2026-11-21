@@ -105,7 +105,7 @@ def official_report(sender):
     try:
         report = audit.report_bytes()
     except (OSError, sqlite3.Error):
-        send_reply(sender, 'No pude acceder al informe. Revisa en Render la conexión a D1 o el disco persistente.')
+        send_reply(sender, 'No pude acceder al informe. Revisa en Render la conexión a la base de datos o el disco persistente.')
         return
     filename = 'informe-oficial.xlsx'
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

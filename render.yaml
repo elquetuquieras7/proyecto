@@ -6,9 +6,9 @@ services:
     buildCommand: python -m unittest -v
     startCommand: python main.py
     envVars:
-      - key: SHEETS_SCRIPT_URL
+      - key: TURSO_DATABASE_URL
         sync: false
-      - key: SHEETS_SECRET
+      - key: TURSO_AUTH_TOKEN
         sync: false
       - key: REPORT_ADMIN_PHONE
         sync: false

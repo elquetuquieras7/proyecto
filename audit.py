@@ -19,7 +19,39 @@ SCHEMA = ('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, phone TEXT 
 
 
 def external():
-    return any(os.getenv(key) for key in ('D1_ACCOUNT_ID', 'D1_DATABASE_ID', 'D1_API_TOKEN'))
+    return turso_enabled() or any(os.getenv(key) for key in ('D1_ACCOUNT_ID', 'D1_DATABASE_ID', 'D1_API_TOKEN'))
+
+
+def turso_enabled():
+    return bool(os.getenv('TURSO_DATABASE_URL') or os.getenv('TURSO_AUTH_TOKEN'))
+
+
+class Turso:
+    def __init__(self):
+        url = os.getenv('TURSO_DATABASE_URL', '').strip().removesuffix('/')
+        match = re.fullmatch(r'(?:libsql|https)://([a-z0-9-]+(?:\.[a-z0-9-]+)*\.turso\.io)', url)
+        self.token = os.getenv('TURSO_AUTH_TOKEN', '').strip()
+        if not match or not self.token:
+            raise OSError('Revisa TURSO_DATABASE_URL y TURSO_AUTH_TOKEN en Render.')
+        self.url = 'https://' + match[1] + '/v2/pipeline'
+
+    def execute(self, sql, params=()):
+        args = [{'type': 'integer' if isinstance(p, int) else 'text', 'value': str(p)} for p in params]
+        body = {'requests': [{'type': 'execute', 'stmt': {'sql': sql, 'args': args}}, {'type': 'close'}]}
+        req = Request(self.url, data=json.dumps(body).encode(), headers={
+            'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'})
+        try:
+            with urlopen(req, timeout=12) as response:
+                result = json.load(response)['results'][0]
+            if result['type'] != 'ok':
+                raise ValueError
+            def decode(cell):
+                if cell['type'] == 'integer':
+                    return int(cell['value'])
+                return cell.get('value')
+            return Rows([decode(cell) for cell in row] for row in result['response']['result']['rows'])
+        except (OSError, KeyError, ValueError, IndexError, TypeError):
+            raise OSError('No se pudo consultar Turso. Revisa la base, el token de escritura y las cuotas.') from None
 
 
 class D1:
@@ -62,7 +94,7 @@ def storage_folder():
         return Path(configured)
     if os.getenv('RENDER'):
         if not os.path.ismount('/var/data'):
-            raise OSError('Configura SHEETS_SCRIPT_URL y SHEETS_SECRET para usar Google Drive sin disco en Render Free.')
+            raise OSError('Para Render Free configura TURSO_DATABASE_URL y TURSO_AUTH_TOKEN.')
         return Path('/var/data/private-audit')
     return Path(__file__).with_name('private-audit')
 
@@ -70,7 +102,7 @@ def storage_folder():
 @contextmanager
 def database():
     if external():
-        yield D1()
+        yield Turso() if turso_enabled() else D1()
         return
     folder = storage_folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)

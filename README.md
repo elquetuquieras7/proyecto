@@ -18,14 +18,16 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
    | `META_VERIFY_TOKEN` | Cadena aleatoria privada que eliges tú y repites en el panel al verificar el webhook |
 
    Revoca cualquier token compartido. Pega el token nuevo justo después de `META_ACCESS_TOKEN=`, sin comillas ni el prefijo `Bearer`. No publiques `.env`.
-3. Para alojarlo sin túnel, sube el proyecto a GitHub **sin `.env`**. En Render elige **New → Blueprint** o reutiliza el servicio existente. Configura los secretos anteriores y el almacenamiento en Google Sheets descrito abajo. El servicio gratuito puede suspenderse por inactividad.
+3. Para alojarlo sin túnel, sube el proyecto a GitHub **sin `.env`**. En Render elige **New → Blueprint** o reutiliza el servicio existente. Configura los secretos anteriores y el almacenamiento privado descrito abajo. El servicio gratuito puede suspenderse por inactividad.
 4. Cuando el servicio esté **Live**, copia su URL HTTPS del panel de Render y añade `/whatsapp`. En **WhatsApp → Configuración → Webhook**, pega esa dirección y usa el mismo `META_VERIFY_TOKEN` configurado en Render. Verifica, suscribe el campo **messages** y comprueba que la app esté suscrita a la cuenta de WhatsApp Business del número. Desde un teléfono autorizado escribe «Hola» y luego haz una repregunta.
 
 ## Alcance
 
 ### Registro obligatorio para usar el tutor
 
-**Configurar Google Drive una sola vez (sin disco ni Cloudflare):**
+**Registro en Turso (sin Google ni disco de pago en Render).** Crea una base privada en https://turso.tech/ y copia la URL de la base y un token de esa base con permiso de escritura. En el servicio de Render define `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` y `REPORT_ADMIN_PHONE` (números internacionales sin `+`, separados por comas). Deja sin configurar `SHEETS_SCRIPT_URL` y `SHEETS_SECRET`. Despliega el código: al arrancar crea las tablas. Los consentimientos y consultas quedan en la base, no en el disco de Render. El comando `dame el informe oficial` adjunta al chat autorizado el Excel completo; no publica un enlace. No importa historiales anteriores automáticamente. Revisa cuotas, copias de seguridad y autorización institucional antes de usar datos reales.
+
+**Alternativa para instalaciones que ya usan Google Drive:**
 
 1. Para el prototipo usa la hoja indicada en `Registro.gs`. Solo esa hoja admite acceso público de edición. Usa datos ficticios: quien tenga el enlace puede alterar o borrar el registro, y el ID del prototipo figura en el código. Para alumnos reales usa una hoja restringida distinta y configura `SPREADSHEET_ID`.
 2. En https://script.google.com crea un **proyecto independiente privado** con una cuenta que pueda editar la hoja. Pega `Registro.gs`. No vincules el proyecto a la hoja pública ni compartas el script. En Configuración del proyecto agrega la propiedad `SHEETS_SECRET` con una contraseña aleatoria exclusiva de al menos 32 caracteres.

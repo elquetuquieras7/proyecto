@@ -66,11 +66,11 @@ def load_config():
         raise SystemExit('META_PHONE_NUMBER_ID debe ser el ID numérico del teléfono')
 
 
-def ask(text, previous=(), *, system=SYSTEM_PROMPT):
+def ask(text, previous=(), *, system=SYSTEM_PROMPT, model_id=MODEL):
     messages = [{'role': 'system', 'content': system},
                 *previous, {'role': 'user', 'content': text}]
     req = Request(os.environ['OPENAI_BASE_URL'].rstrip('/') + '/chat/completions',
-                  data=json.dumps(dict(model=MODEL, messages=messages, max_tokens=350)).encode(),
+                  data=json.dumps(dict(model=model_id, messages=messages, max_tokens=350)).encode(),
                   headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + os.environ['OPENAI_API_KEY']})
     with urlopen(req, timeout=9) as response:
         reply = json.load(response)['choices'][0]['message']['content']
@@ -291,7 +291,7 @@ def mark_processed(mid):
 
 def app(env, start):
     if env['PATH_INFO'] in ('/', '/aulia', '/aulia/', '/index.html') or env['PATH_INFO'].startswith('/api/'):
-        return aulia.serve(env, start, ask)
+        return aulia.serve(env, start, ask, SYSTEM_PROMPT)
 
     def respond(status, data=b'', mime='text/plain'):
         start(status, [('Content-Type', mime), ('Content-Length', str(len(data)))])

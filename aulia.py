@@ -1,10 +1,9 @@
-"""API web independiente del webhook. No almacena RUT ni conversaciones."""
+"""Aula web: comparte la base del webhook, sin almacenar el RUT legible."""
 import hashlib
 import hmac
 import json
 import os
 import re
-import secrets
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -14,14 +13,13 @@ import audit
 
 SCHOOLS = {'1192', '705', '59'}
 LEVELS = {'9': '4° básico: comprensión lectora inicial. Explica que una IA no es una persona.',
+          'general': 'No presupongas la edad ni el curso. Adapta la explicación a la consulta.',
           '13': '8° básico: sesgos, fuentes, lectura crítica y seguridad digital defensiva.',
           '17': '4° medio: razonamiento complejo, decisiones vocacionales y contraste de evidencia.'}
-DEFAULT = dict(socratic=True, critical=False, locked=False)
+DEFAULT = dict(socratic=False, critical=False, locked=False)
 RULE = 'No entregues soluciones finales, tareas ni ensayos. Responde únicamente con pistas y preguntas guía.'
 CRITICAL = 'Advierte posibles sesgos o errores y termina con una pregunta de verificación de comprensión lectora.'
-SCHEMA = ('CREATE TABLE IF NOT EXISTS aulia_rules (school TEXT PRIMARY KEY, rules TEXT NOT NULL)',
-          'CREATE TABLE IF NOT EXISTS aulia_usage (student TEXT, day TEXT, ticket TEXT PRIMARY KEY)',
-          'CREATE INDEX IF NOT EXISTS aulia_daily ON aulia_usage(student,day)')
+RULES_TABLE = 'CREATE TABLE IF NOT EXISTS aulia_rules (school TEXT PRIMARY KEY, rules TEXT NOT NULL)'
 
 
 class Refusal(Exception):
@@ -41,30 +39,38 @@ def pack(meta):
     return json.dumps(meta, separators=(',', ':'), sort_keys=True)
 
 
-def api(path, p, bearer, model):
+def api(path, p, bearer, model, tutor_prompt):
     key = os.getenv('AULIA_SECRET', '')
     if len(key) < 32:
-        raise Refusal('503 Service Unavailable', 'Modo conectado no configurado. Puedes usar Acceso rápido demo.')
+        raise Refusal('503 Service Unavailable', 'El aula no está disponible. Inténtalo más tarde.')
     if path == 'login':
-        if not authorized(p.get('access'), os.getenv('AULIA_CLASS_KEY')):
-            raise Refusal('403 Forbidden', 'Clave de aula incorrecta.')
-        if not re.fullmatch('[0-9a-f]{64}', p['hash']) or p['school'] not in SCHOOLS or p['level'] not in LEVELS:
+        phone = re.sub(r'[\s().-]', '', p['phone'])
+        center = ' '.join(p.get('center', '').split())
+        if not 1 <= len(center) <= 140:
+            raise Refusal('400 Bad Request', 'Escribe el nombre de tu centro educativo (hasta 140 caracteres).')
+        if not re.fullmatch(r'\+?[0-9]{7,15}', phone) or not re.fullmatch('[0-9a-f]{64}', p['hash']):
             raise ValueError
         student = sign(key, 'estudiante', p['hash'])[:32]
-        body = '.'.join((student, p['school'], p['level'], str(int(time.time()) + 14400)))
+        enrollment = sign(key, 'registro', pack([student, phone.lstrip('+'), center]))
+        with audit.database() as db:
+            # No sobrescribir registros históricos con nombre ni vincular un número declarado a WhatsApp.
+            db.execute('CREATE TABLE IF NOT EXISTS web_contacts (rut_token TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY(rut_token,phone))')
+            db.execute('INSERT OR IGNORE INTO web_contacts(rut_token,phone) VALUES(?,?)', (student, phone.lstrip('+')))
+            db.execute('CREATE TABLE IF NOT EXISTS web_enrollments (id TEXT PRIMARY KEY, rut_token TEXT NOT NULL, phone TEXT NOT NULL, center TEXT NOT NULL)')
+            db.execute('INSERT OR IGNORE INTO web_enrollments VALUES(?,?,?,?)', (enrollment, student, phone.lstrip('+'), center))
+            db.execute('CREATE TABLE IF NOT EXISTS web_consultations (enrollment TEXT NOT NULL, question TEXT NOT NULL, reply TEXT NOT NULL, source TEXT NOT NULL, created TEXT NOT NULL)')
+        body = '.'.join((student, 'general', 'general', str(int(time.time()) + 14400), enrollment))
         return {'session': body + '.' + sign(key, 'sesión', body), 'student': student}
     parts = bearer.split('.')
-    if (len(parts) != 5 or not authorized(parts[-1], sign(key, 'sesión', '.'.join(parts[:-1])))
+    if (len(parts) != 6 or not authorized(parts[-1], sign(key, 'sesión', '.'.join(parts[:-1])))
             or int(parts[3]) < time.time()):
         raise Refusal('401 Unauthorized', 'Vuelve a ingresar al aula.')
     student, school, level = parts[:3]
     if path == 'verify':
         meta, text, signature = p['meta'], p['text'], p['signature']
         return {'valid': authorized(signature, sign(key, 'respuesta', pack(meta) + '\n' + text))}
-    day = datetime.now(timezone.utc).date().isoformat()
     with audit.database() as db:
-        for sql in SCHEMA:
-            db.execute(sql)
+        db.execute(RULES_TABLE)
         if path == 'policy':
             if not authorized(p.get('teacher'), os.getenv('AULIA_TEACHER_KEY')):
                 raise Refusal('403 Forbidden', 'Clave docente incorrecta.')
@@ -74,9 +80,8 @@ def api(path, p, bearer, model):
             db.execute('INSERT OR REPLACE INTO aulia_rules VALUES(?,?)', (school, pack(flags)))
         found = db.execute('SELECT rules FROM aulia_rules WHERE school=?', (school,)).fetchone()
         rules = json.loads(found[0]) if found else DEFAULT.copy()
-        used = db.execute('SELECT count(*) FROM aulia_usage WHERE student=? AND day=?', (student, day)).fetchone()[0]
         if path in ('state', 'policy'):
-            return {'rules': rules, 'remaining': max(0, 15 - used)}
+            return {'rules': rules}
         if path != 'chat':
             raise Refusal('404 Not Found', 'Ruta desconocida.')
         if rules['locked']:
@@ -92,32 +97,32 @@ def api(path, p, bearer, model):
             raise ValueError
         if any(re.search(r'\b(?:\d{1,2}(?:\.\d{3}){2}|\d{7,8})\s*-\s*[\dkK]\b', v) for v in [text]+[t['content'] for t in previous]):
             raise Refusal('400 Bad Request', 'Quita el RUT de tu consulta.')
-        ticket = secrets.token_hex(16)
-        db.execute('INSERT INTO aulia_usage SELECT ?,?,? WHERE (SELECT count(*) FROM aulia_usage WHERE student=? AND day=?)<15',
-                   (student, day, ticket, student, day))
-        if not db.execute('SELECT ticket FROM aulia_usage WHERE ticket=?', (ticket,)).fetchone():
-            raise Refusal('429 Too Many Requests', 'Cuota diaria agotada.')
-    instruction = 'Eres AulIA Chile, tutor escolar. Habla español. No pidas datos personales. ' + LEVELS[level]
+    instruction = tutor_prompt.replace('MINEDUQUITO', 'MINIEDUQUITO') + '\n' + LEVELS[level]
     if rules['socratic']:
         instruction += ' ' + RULE
     if rules['critical']:
         instruction += ' ' + CRITICAL
     source = 'modelo'
     try:
-        reply = model(text, previous, system=instruction)
+        reply = model(text, previous, system=instruction, model_id=os.getenv('WEB_SONNET_MODEL') or 'anthropic/claude-sonnet-4.5')
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         source = 'respaldo'
         cue = {'9':'Busca una frase que explique la idea principal.', '13':'Contrasta la afirmación con una fuente independiente.',
-               '17':'Separa hipótesis, evidencia y alternativas antes de decidir.'}[level]
+               '17':'Separa hipótesis, evidencia y alternativas antes de decidir.',
+               'general':'Identifica la idea principal y busca un ejemplo que la explique.'}[level]
         reply = cue + (' ¿Qué pista te ayudaría a dar el primer paso?' if rules['socratic'] else ' Escribe tu conclusión provisional con tus palabras.')
         if rules['critical']:
             reply += ' Una fuente puede omitir otras perspectivas. ¿Qué parte del texto apoya tu interpretación?'
     reply = reply.replace('\u200b', '').replace('\u200c', '').strip()
+    if re.search(r'claude|anthropic|\bhaiku\b', reply, re.I):
+        reply = 'Soy MINIEDUQUITO. ¿Qué te gustaría aprender?'
     meta = dict(rbd=school, alumno=student, fecha=datetime.now(timezone.utc).isoformat(timespec='milliseconds'), origen=source)
-    return dict(text=reply, meta=meta, signature=sign(key, 'respuesta', pack(meta) + '\n' + reply), remaining=14-used, rules=rules)
+    with audit.database() as db:
+        db.execute('INSERT INTO web_consultations VALUES(?,?,?,?,?)', (parts[4], text, reply, source, meta['fecha']))
+    return dict(text=reply, meta=meta, signature=sign(key, 'respuesta', pack(meta) + '\n' + reply), rules=rules)
 
 
-def serve(env, start, model):
+def serve(env, start, model, tutor_prompt):
     path = env['PATH_INFO']
     status = '200 OK'
     mime = 'application/json; charset=utf-8'
@@ -132,7 +137,7 @@ def serve(env, start, model):
             if not 0 < size <= 24000:
                 raise ValueError
             p = json.loads(env['wsgi.input'].read(size))
-            result = api(path.removeprefix('/api/'), p, env.get('HTTP_AUTHORIZATION', '').removeprefix('Bearer '), model)
+            result = api(path.removeprefix('/api/'), p, env.get('HTTP_AUTHORIZATION', '').removeprefix('Bearer '), model, tutor_prompt)
             data = json.dumps(result).encode()
     except Refusal as exc:
         status, data = exc.status, json.dumps({'error': exc.message}).encode()

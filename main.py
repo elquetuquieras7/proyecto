@@ -96,17 +96,17 @@ def official_report(sender):
         send_reply(sender, 'No tienes autorización para solicitar ese informe.')
         return
     try:
-        report = audit.refresh_report()
+        report = audit.report_bytes()
     except (OSError, sqlite3.Error):
-        send_reply(sender, 'No pude acceder al informe. Revisa en Render el disco persistente, AUDIT_DIR y los permisos de escritura.')
+        send_reply(sender, 'No pude acceder al informe. Revisa en Render la conexión a D1 o el disco persistente.')
         return
-    filename = report.name
+    filename = 'informe-oficial.xlsx'
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     boundary = secrets.token_hex(24)
     prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n'
               f'--{boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\n{mime}\r\n'
               f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n')
-    data = prefix.encode() + report.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
+    data = prefix.encode() + report + f'\r\n--{boundary}--\r\n'.encode()
     with urlopen(meta_request('media', data, f'multipart/form-data; boundary={boundary}'), timeout=30) as response:
         media_id = json.load(response).get('id')
     if not isinstance(media_id, str) or not media_id:
@@ -155,7 +155,8 @@ def handle_message(msg):
         with audit.database() as db:
             saved = db.execute('SELECT reply,sent FROM messages WHERE id=?', (mid,)).fetchone()
         if saved and saved[1]:
-            audit.refresh_report()
+            if not audit.external():
+                audit.refresh_report()
             return
     if saved:
         reply = saved[0]
@@ -173,7 +174,8 @@ def handle_message(msg):
     if logging:
         with audit.database() as db:
             db.execute('UPDATE messages SET sent=1 WHERE id=?', (mid,))
-        audit.refresh_report()
+        if not audit.external():
+            audit.refresh_report()
     mark_processed(mid)
     if remember:
         history[sender] = (previous + [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])[-8:]
@@ -242,8 +244,7 @@ class WebhookHandler(WSGIRequestHandler):
 if __name__ == '__main__':
     load_config()
     try:
-        with audit.database():
-            pass
+        audit.initialize()
     except (sqlite3.Error, OSError) as exc:
         raise SystemExit(f'No se puede iniciar el registro escolar: {exc}') from None
     host = os.getenv('BIND_HOST', '127.0.0.1')

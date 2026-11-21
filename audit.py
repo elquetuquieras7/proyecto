@@ -1,13 +1,59 @@
 """Registro privado y exportación XLSX sin dependencias externas."""
 import os
+import io
+import json
 import re
 import sqlite3
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.request import Request, urlopen
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
+
+
+SCHEMA = ('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, phone TEXT NOT NULL, '
+          'prompt TEXT NOT NULL, reply TEXT NOT NULL, sent INTEGER DEFAULT 0)',
+          'CREATE TABLE IF NOT EXISTS consent (phone TEXT PRIMARY KEY, accepted INTEGER NOT NULL, confirmation TEXT)')
+
+
+def external():
+    return any(os.getenv(key) for key in ('D1_ACCOUNT_ID', 'D1_DATABASE_ID', 'D1_API_TOKEN'))
+
+
+class D1:
+    def __init__(self):
+        account, database, self.token = (os.getenv(key, '').strip() for key in ('D1_ACCOUNT_ID', 'D1_DATABASE_ID', 'D1_API_TOKEN'))
+        if not (re.fullmatch('[a-fA-F0-9]{32}', account) and re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}', database) and self.token):
+            raise OSError('Revisa D1_ACCOUNT_ID, D1_DATABASE_ID y D1_API_TOKEN en Render.')
+        self.url = f'https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/raw'
+
+    def execute(self, sql, params=()):
+        request = Request(self.url, data=json.dumps({'sql': sql, 'params': list(map(str, params))}).encode(), headers={
+            'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'})
+        try:
+            with urlopen(request, timeout=12) as response:
+                result = json.load(response)
+            if not result['success'] or not result['result'][0]['success']:
+                raise ValueError
+            if not sql.startswith('SELECT'):
+                return Rows()
+            return Rows(result['result'][0]['results']['rows'])
+        except (OSError, KeyError, IndexError, ValueError, TypeError):
+            raise OSError('Consulta D1 fallida. Revisa el token, permisos, cuotas y conexión.') from None
+
+
+class Rows(list):
+    def fetchone(self):
+        return self[0] if self else None
+
+
+def initialize():
+    with database() as db:
+        if external():
+            for sql in SCHEMA:
+                db.execute(sql)
 
 
 def storage_folder():
@@ -16,21 +62,23 @@ def storage_folder():
         return Path(configured)
     if os.getenv('RENDER'):
         if not os.path.ismount('/var/data'):
-            raise OSError('Monta un disco persistente en /var/data o configura AUDIT_DIR dentro de tu disco existente.')
+            raise OSError('Configura Cloudflare D1 en Render Free, o usa un disco persistente en un plan compatible.')
         return Path('/var/data/private-audit')
     return Path(__file__).with_name('private-audit')
 
 
 @contextmanager
 def database():
+    if external():
+        yield D1()
+        return
     folder = storage_folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     conn = sqlite3.connect(folder / 'mensajes.sqlite3')
     try:
         with conn:
-            conn.execute('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, phone TEXT NOT NULL, '
-                         'prompt TEXT NOT NULL, reply TEXT NOT NULL, sent INTEGER DEFAULT 0)')
-            conn.execute('CREATE TABLE IF NOT EXISTS consent (phone TEXT PRIMARY KEY, accepted INTEGER NOT NULL, confirmation TEXT)')
+            for sql in SCHEMA:
+                conn.execute(sql)
             yield conn
     finally:
         conn.close()
@@ -58,9 +106,22 @@ def export(destination):
         with book.open('xl/worksheets/sheet1.xml', 'w') as xml:
             xml.write(f'<worksheet xmlns="{sheet}"><sheetData>'.encode())
             xml.write(row(('Número', 'Prompt', 'Respuesta')))
-            for values in db.execute('SELECT phone,prompt,reply FROM messages WHERE sent=1 ORDER BY rowid'):
-                xml.write(row(values))
+            last = 0
+            while True:
+                rows = list(db.execute('SELECT rowid,phone,prompt,reply FROM messages WHERE sent=1 AND rowid>? ORDER BY rowid LIMIT 50', (last,)))
+                for last, *values in rows:
+                    xml.write(row(values))
+                if len(rows) < 50:
+                    break
             xml.write(b'</sheetData></worksheet>')
+
+
+def report_bytes():
+    if external():
+        with io.BytesIO() as stream:
+            export(stream)
+            return stream.getvalue()
+    return refresh_report().read_bytes()
 
 
 def refresh_report():
@@ -83,6 +144,6 @@ def refresh_report():
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2 or not os.getenv('AUDIT_DIR'):
-        raise SystemExit('Define AUDIT_DIR y ejecuta: python audit.py informe.xlsx')
+    if len(sys.argv) != 2:
+        raise SystemExit('Ejecuta: python audit.py informe.xlsx con el entorno del registro configurado')
     export(sys.argv[1])

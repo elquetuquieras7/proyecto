@@ -1,6 +1,7 @@
 import hmac
 import io
 import json
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,7 +16,7 @@ class WebhookTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(main.os.environ, META_APP_SECRET='secret', META_PHONE_NUMBER_ID='123',
                                      META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify',
-                                     AUDIT_DIR=self.enterContext(TemporaryDirectory())))
+                                     AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID=''))
         with main.audit.database() as db:
             db.executemany('INSERT INTO consent(phone,accepted) VALUES(?,1)', [('456',), ('789',)])
         self.http = self.enterContext(patch('main.urlopen'))
@@ -175,3 +176,34 @@ class WebhookTest(unittest.TestCase):
         with patch.dict(main.os.environ, META_APP_SECRET=''):
             self.assertEqual(self.post()[0], '503 Service Unavailable')
             self.http.assert_not_called()
+
+    @patch.dict(main.os.environ, D1_ACCOUNT_ID='a'*32, D1_DATABASE_ID='00000000-0000-0000-0000-000000000000', D1_API_TOKEN='test')
+    @patch('audit.storage_folder', side_effect=AssertionError('D1 no debe tocar el disco de Render'))
+    @patch('main.ask', return_value='Respuesta de prueba')
+    def test_d1_without_disk(self, ask, disk):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+
+        def cloudflare(request, timeout):
+            self.assertTrue(request.full_url.endswith('/raw'))
+            self.assertEqual(request.get_header('Authorization'), 'Bearer test')
+            body = json.loads(request.data)
+            rows = db.execute(body['sql'], body['params']).fetchall()
+            return io.BytesIO(json.dumps({'success': True, 'result': [{'success': True, 'results': {'rows': rows}}]}).encode())
+
+        with patch('audit.urlopen', side_effect=cloudflare):
+            main.audit.initialize()
+            self.post('primer mensaje')
+            self.post('CONFIRMO', mid='2')
+            self.post('consulta registrada', mid='3')
+            main.processed.clear()
+            main.audit.initialize()
+            self.post('consulta registrada', mid='3')
+            ask.assert_called_once()
+            with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
+                sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
+                                 ['Número', 'Prompt', 'Respuesta', '456', 'consulta registrada', 'Respuesta de prueba'])
+        with patch('audit.urlopen', side_effect=TimeoutError):
+            self.assertEqual(self.post('otro mensaje', mid='4')[0], '503 Service Unavailable')
+        disk.assert_not_called()

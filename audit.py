@@ -120,9 +120,9 @@ def export(destination):
     # Todas las celdas son cadenas, nunca números ni fórmulas de Excel.
     def row(values):
         cells = []
-        for value in values:
+        for col, value in enumerate(values):
             clean = re.sub(r'[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]', '', value)
-            cells.append('<c t="inlineStr"><is><t xml:space="preserve">' + escape(clean) + '</t></is></c>')
+            cells.append(f'<c t="inlineStr" s="{col}"><is><t xml:space="preserve">' + escape(clean) + '</t></is></c>')
         return ('<row>' + ''.join(cells) + '</row>').encode()
 
     ns = 'http://schemas.openxmlformats.org/'
@@ -131,16 +131,23 @@ def export(destination):
     pkg = ns + 'package/2006/relationships'
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'
     with database() as db, ZipFile(destination, 'x', compression=ZIP_DEFLATED) as book:
-        book.writestr('[Content_Types].xml', f'<Types xmlns="{ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="{mime}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{mime}worksheet+xml"/></Types>')
-        for path, target, kind in [('_rels/.rels', 'xl/workbook.xml', 'officeDocument'), ('xl/_rels/workbook.xml.rels', 'worksheets/sheet1.xml', 'worksheet')]:
-            book.writestr(path, f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/{kind}" Target="{target}"/></Relationships>')
+        book.writestr('[Content_Types].xml', f'<Types xmlns="{ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="{mime}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{mime}worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="{mime}styles+xml"/></Types>')
+        book.writestr('_rels/.rels', f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        book.writestr('xl/_rels/workbook.xml.rels', f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>')
+        book.writestr('xl/styles.xml', f'''<styleSheet xmlns="{sheet}">
+<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>
+<cellXfs count="2"><xf xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+<xf xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''')
         book.writestr('xl/workbook.xml', f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Consultas" sheetId="1" r:id="rId1"/></sheets></workbook>')
         with book.open('xl/worksheets/sheet1.xml', 'w') as xml:
-            xml.write(f'<worksheet xmlns="{sheet}"><sheetData>'.encode())
-            xml.write(row(('Número', 'Prompt', 'Respuesta')))
+            xml.write(f'<worksheet xmlns="{sheet}"><sheetFormatPr defaultRowHeight="30"/><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="90" customWidth="1"/></cols><sheetData>'.encode())
+            xml.write(row(('Teléfono', 'Pregunta')))
             last = 0
             while True:
-                rows = list(db.execute('SELECT rowid,phone,prompt,reply FROM messages WHERE sent=1 AND rowid>? ORDER BY rowid LIMIT 50', (last,)))
+                rows = list(db.execute('SELECT rowid,phone,prompt FROM messages WHERE sent=1 AND rowid>? ORDER BY rowid LIMIT 50', (last,)))
                 for last, *values in rows:
                     xml.write(row(values))
                 if len(rows) < 50:

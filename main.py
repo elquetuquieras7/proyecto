@@ -32,10 +32,11 @@ history = OrderedDict()
 processed = OrderedDict()
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
 NOTICE = ('Soy MINEDUQUITO. ¿Cuál es tu nombre y apellido? Por ejemplo: Juan Ruiz. '
-          'Al enviarlo autorizas que guardemos tu teléfono, ese nombre, tus preguntas y mis respuestas para revisión educativa. '
+          'Al enviarlo autorizas que guardemos tu teléfono, nombre, curso, preguntas y mis respuestas para revisión educativa. '
           'Si no estás de acuerdo, responde NO. No envíes información sensible.')
 DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, envía tu nombre y apellido.'
 THANKS = 'Gracias. Ahora envíame tu pregunta.'
+COURSE_NOTICE = '¿En qué curso estás? Por ejemplo: 7° básico B o 2° medio. Guardaré el curso en tu registro educativo.'
 
 
 def visible_reply(reply):
@@ -161,6 +162,15 @@ def registration_name(text):
     return ' '.join(w.capitalize() if w.islower() and w not in particles else w for w in name.split())
 
 
+def registration_course(text):
+    course = ' '.join(unicodedata.normalize('NFC', text).split()).strip('. ')
+    course = re.sub(r'^(?:(?:yo )?(?:estoy|voy) en|mi curso es)\s+', '', course, flags=re.I)
+    ordinal = r'(?:[1-8](?:\s*[°º]|ro|do|to|mo|vo|ero)?|primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa]|s[eé]ptim[oa]|octav[oa])'
+    if re.fullmatch(ordinal + r'(?:\s+(?:b[aá]sic[oa]|medi[oa]))?(?:\s*[- ]?\s*[A-F])?', course, re.I):
+        return course
+    return None
+
+
 def consent_reply(sender, mid, text):
     answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
     reject = answer == 'rechazo' or answer.split()[:1] == ['no']
@@ -173,7 +183,12 @@ def consent_reply(sender, mid, text):
             if not name:
                 return NOTICE
             state = sheets.call('name', phone=sender, mid=mid, name=name)
-        replies = {'notice': NOTICE, 'thanks': THANKS, 'allowed': None}
+        if state == 'pending_course':
+            course = registration_course(text)
+            if not course:
+                return COURSE_NOTICE
+            state = sheets.call('course', phone=sender, mid=mid, course=course)
+        replies = {'notice': NOTICE, 'ask_course': COURSE_NOTICE, 'thanks': THANKS, 'allowed': None}
         if state not in replies:
             raise OSError('Estado de autorización no válido')
         return replies[state]
@@ -185,10 +200,23 @@ def consent_reply(sender, mid, text):
         if state[1] == mid:
             return NOTICE
         if state[0]:
-            return THANKS if state[2] == mid else None
+            info = db.execute('SELECT course,notice_id,confirmation FROM student_courses WHERE phone=?', (sender,)).fetchone()
+            if not info:
+                db.execute('INSERT INTO student_courses(phone,notice_id) VALUES(?,?)', (sender, mid))
+                return COURSE_NOTICE
+            if mid in (state[2], info[1]):
+                return COURSE_NOTICE
+            if info[0]:
+                return THANKS if info[2] == mid else None
+            course = registration_course(text)
+            if not course:
+                return COURSE_NOTICE
+            db.execute('UPDATE student_courses SET course=?, confirmation=? WHERE phone=?', (course, mid, sender))
+            return THANKS
         if name:
             db.execute('UPDATE students SET name=?, confirmation=? WHERE phone=?', (name, mid, sender))
-            return THANKS
+            db.execute('INSERT OR IGNORE INTO student_courses(phone,notice_id) VALUES(?,?)', (sender, mid))
+            return COURSE_NOTICE
         if reject:
             return DECLINED
         return NOTICE

@@ -31,10 +31,10 @@ No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben v
 history = OrderedDict()
 processed = OrderedDict()
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
-NOTICE = ('Soy MINEDUQUITO. ¿Cómo te llamas? Basta con tu nombre o apodo, sin apellidos. '
+NOTICE = ('Soy MINEDUQUITO. ¿Cuál es tu nombre y apellido? Por ejemplo: Juan Ruiz. '
           'Al enviarlo autorizas que guardemos tu teléfono, ese nombre, tus preguntas y mis respuestas para revisión educativa. '
           'Si no estás de acuerdo, responde NO. No envíes información sensible.')
-DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, envía tu nombre o apodo.'
+DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, envía tu nombre y apellido.'
 THANKS = 'Gracias. Ahora envíame tu pregunta.'
 
 
@@ -146,20 +146,31 @@ def official_report(sender):
     send_message(sender, 'document', {'id': media_id, 'filename': filename})
 
 
+def registration_name(text):
+    name = ' '.join(unicodedata.normalize('NFC', text).split()).strip('¡!. ')
+    name = re.sub(r'^(?:hola\b[,!\s]*)?(?:(?:yo\s+)?(?:me llamo|soy)|mi nombre es)\s+', '', name, flags=re.I)
+    word = r"[^\W\d_]+(?:[-'’][^\W\d_]+)*"
+    if len(name) > 80 or not re.fullmatch(rf'{word}(?: {word}){{1,7}}', name):
+        return None
+    words = name.casefold().split()
+    particles = {'de', 'del', 'la', 'las', 'los', 'y', 'da', 'dos', 'van', 'von'}
+    if words[-1] in particles or len([w for w in words if w not in particles]) < 2:
+        return None
+    if set(words) & {'hola', 'llamo', 'soy', 'yo', 'me', 'no', 'quiero', 'confirmo', 'acepto', 'apodo', 'ayuda', 'gracias'}:
+        return None
+    return ' '.join(w.capitalize() if w.islower() and w not in particles else w for w in name.split())
+
+
 def consent_reply(sender, mid, text):
     answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
     reject = answer == 'rechazo' or answer.split()[:1] == ['no']
-    name = ' '.join(unicodedata.normalize('NFC', text).split())
-    name = re.sub(r'^(?:me llamo|mi nombre es|soy)\s+', '', name, flags=re.I)
-    valid = (0 < len(name) <= 60 and re.fullmatch(r"[^\W\d_]+(?:[- '’][^\W\d_]+){0,3}", name)
-             and answer not in ('hola', 'confirmo', 'acepto', 'autorizo', 'sí', 'si', 'ayuda', 'ok', 'buenas')
-             and not reject)
+    name = None if reject else registration_name(text)
     if sheets.enabled():
         state = sheets.call('profile', phone=sender, mid=mid)
         if state == 'pending':
             if reject:
                 return DECLINED
-            if not valid:
+            if not name:
                 return NOTICE
             state = sheets.call('name', phone=sender, mid=mid, name=name)
         replies = {'notice': NOTICE, 'thanks': THANKS, 'allowed': None}
@@ -175,7 +186,7 @@ def consent_reply(sender, mid, text):
             return NOTICE
         if state[0]:
             return THANKS if state[2] == mid else None
-        if valid:
+        if name:
             db.execute('UPDATE students SET name=?, confirmation=? WHERE phone=?', (name, mid, sender))
             return THANKS
         if reject:

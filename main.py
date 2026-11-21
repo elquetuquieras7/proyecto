@@ -31,10 +31,11 @@ No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben v
 history = OrderedDict()
 processed = OrderedDict()
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
-NOTICE = ('Soy MINEDUQUITO. Para revisar el uso educativo, los responsables del programa podrán ver tu número, '
-          'tus próximas consultas y mis respuestas. No envíes información sensible. Si estás de acuerdo, '
-          'responde CONFIRMO o ACEPTO. Si no autorizas, responde NO. No guardaré esta consulta.')
-DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, responde CONFIRMO.'
+NOTICE = ('Soy MINEDUQUITO. ¿Cómo te llamas? Basta con tu nombre o apodo, sin apellidos. '
+          'Al enviarlo autorizas que guardemos tu teléfono, ese nombre, tus preguntas y mis respuestas para revisión educativa. '
+          'Si no estás de acuerdo, responde NO. No envíes información sensible.')
+DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, envía tu nombre o apodo.'
+THANKS = 'Gracias. Ahora envíame tu pregunta.'
 
 
 def visible_reply(reply):
@@ -147,24 +148,36 @@ def official_report(sender):
 
 def consent_reply(sender, mid, text):
     answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
-    accept = answer in ('confirmo', 'acepto', 'autorizo', 'sí', 'si', 'sí autorizo', 'si autorizo')
-    reject = answer in ('no', 'rechazo', 'no acepto', 'no autorizo', 'no confirmo')
+    reject = answer == 'rechazo' or answer.split()[:1] == ['no']
+    name = ' '.join(unicodedata.normalize('NFC', text).split())
+    name = re.sub(r'^(?:me llamo|mi nombre es|soy)\s+', '', name, flags=re.I)
+    valid = (0 < len(name) <= 60 and re.fullmatch(r"[^\W\d_]+(?:[- '’][^\W\d_]+){0,3}", name)
+             and answer not in ('hola', 'confirmo', 'acepto', 'autorizo', 'sí', 'si', 'ayuda', 'ok', 'buenas')
+             and not reject)
     if sheets.enabled():
-        state = sheets.call('consent', phone=sender, mid=mid, choice='accept' if accept else 'reject' if reject else '')
-        replies = {'notice': NOTICE, 'declined': DECLINED, 'thanks': 'Gracias. Ahora envíame tu consulta.', 'allowed': None}
+        state = sheets.call('profile', phone=sender, mid=mid)
+        if state == 'pending':
+            if reject:
+                return DECLINED
+            if not valid:
+                return NOTICE
+            state = sheets.call('name', phone=sender, mid=mid, name=name)
+        replies = {'notice': NOTICE, 'thanks': THANKS, 'allowed': None}
         if state not in replies:
             raise OSError('Estado de autorización no válido')
         return replies[state]
     with audit.database() as db:
-        state = db.execute('SELECT accepted, confirmation FROM consent WHERE phone=?', (sender,)).fetchone()
+        state = db.execute('SELECT name,notice_id,confirmation FROM students WHERE phone=?', (sender,)).fetchone()
         if state is None:
-            db.execute('INSERT INTO consent(phone,accepted) VALUES(?,0)', (sender,))
+            db.execute('INSERT INTO students(phone,notice_id) VALUES(?,?)', (sender,mid))
+            return NOTICE
+        if state[1] == mid:
             return NOTICE
         if state[0]:
-            return 'Gracias. Ahora envíame tu consulta.' if state[1] == mid else None
-        if accept:
-            db.execute('UPDATE consent SET accepted=1, confirmation=? WHERE phone=?', (mid, sender))
-            return 'Gracias. Ahora envíame tu consulta.'
+            return THANKS if state[2] == mid else None
+        if valid:
+            db.execute('UPDATE students SET name=?, confirmation=? WHERE phone=?', (name, mid, sender))
+            return THANKS
         if reject:
             return DECLINED
         return NOTICE

@@ -19,7 +19,7 @@ class WebhookTest(unittest.TestCase):
                                      META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify',
                                      AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID='', SHEETS_SCRIPT_URL='', SHEETS_SECRET='', TURSO_DATABASE_URL='', TURSO_AUTH_TOKEN=''))
         with main.audit.database() as db:
-            db.executemany('INSERT INTO consent(phone,accepted) VALUES(?,1)', [('456',), ('789',)])
+            db.executemany('INSERT INTO students(phone,name) VALUES(?,?)', [('456','Ana'), ('789','Luis')])
         self.http = self.enterContext(patch('main.urlopen'))
         main.history.clear()
         main.processed.clear()
@@ -94,7 +94,7 @@ class WebhookTest(unittest.TestCase):
     def test_private_export(self, ask):
         with TemporaryDirectory() as folder, patch.dict(main.os.environ, AUDIT_DIR=folder):
             self.post('primera consulta privada')
-            self.post('ACEPTO', mid='2')
+            self.post('María José', mid='2')
             ask.assert_not_called()
             self.assertFalse(list(Path(folder).glob('*.xlsx')))
             self.post('=1+1 <&>', mid='3')
@@ -105,12 +105,12 @@ class WebhookTest(unittest.TestCase):
             with ZipFile(path) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
-                                 ['Teléfono', 'Pregunta', '456', '=1+1 <&>'])
+                                 ['Teléfono', 'Nombre', 'Pregunta', '456', 'María José', '=1+1 <&>'])
                 widths = [float(col.get('width')) for col in sheet.findall('.//{*}col')]
                 self.assertGreaterEqual(widths[0], 20)
-                self.assertGreater(widths[1], widths[0])
+                self.assertGreater(widths[2], widths[0])
                 styles = ElementTree.fromstring(book.read('xl/styles.xml')).find('{*}cellXfs')
-                phone, question = sheet.findall('.//{*}row')[1]
+                phone, _, question = sheet.findall('.//{*}row')[1]
                 self.assertEqual(phone.get('t'), 'inlineStr')
                 self.assertEqual(styles[int(question.get('s'))].find('{*}alignment').get('wrapText'), '1')
                 self.assertFalse(sheet.findall('.//{*}f'))
@@ -120,7 +120,7 @@ class WebhookTest(unittest.TestCase):
             self.assertEqual(list(Path(folder).glob('*.xlsx')), [path])
             with ZipFile(path) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
-                self.assertEqual([row[1].find('.//{*}t').text for row in sheet.findall('.//{*}row')],
+                self.assertEqual([row[2].find('.//{*}t').text for row in sheet.findall('.//{*}row')],
                                  ['Pregunta', '=1+1 <&>', 'segunda consulta'])
             original = path.read_bytes()
             with patch('audit.export', side_effect=OSError), self.assertRaises(OSError):
@@ -132,16 +132,16 @@ class WebhookTest(unittest.TestCase):
     def test_consent_before_tutoring(self, ask):
         sender = '1000'
         for mid, (text, expected) in enumerate([('CONFIRMO', main.NOTICE), ('No autorizo', main.DECLINED),
-                                               ('una pregunta privada', main.NOTICE), ('¡Confirmo!', 'Gracias')]):
+                                               ('¿una pregunta privada?', main.NOTICE), ('CONFIRMO', main.NOTICE), ('Me llamo José', 'Gracias')]):
             self.post(text, sender=sender, mid=str(mid))
             self.assertIn(expected, json.loads(self.http.call_args.args[0].data)['text']['body'])
         ask.assert_not_called()
         with main.audit.database() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (0,))
         main.processed.clear()
-        self.post('¡Confirmo!', sender=sender, mid='3')
+        self.post('Me llamo José', sender=sender, mid='4')
         ask.assert_not_called()
-        self.post('¿Qué es una célula?', sender=sender, mid='4')
+        self.post('¿Qué es una célula?', sender=sender, mid='5')
         ask.assert_called_once()
 
     @patch.dict(main.os.environ, AUDIT_DIR='', RENDER='true')
@@ -220,14 +220,14 @@ class WebhookTest(unittest.TestCase):
         with patch('audit.urlopen', side_effect=pipeline), patch('audit.storage_folder', side_effect=AssertionError):
             main.audit.initialize()
             self.post('primer mensaje')
-            self.post('CONFIRMO', mid='2')
+            self.post('Ana', mid='2')
             self.post('dos más dos', mid='3')
             main.processed.clear()
             self.post('dos más dos', mid='3')
             ask.assert_called_once()
             with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
-                self.assertEqual([n.text for n in sheet.findall('.//{*}t')], ['Teléfono','Pregunta','456','dos más dos'])
+                self.assertEqual([n.text for n in sheet.findall('.//{*}t')], ['Teléfono','Nombre','Pregunta','456','Ana','dos más dos'])
 
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32, REPORT_ADMIN_PHONE='15550001111, 15550001112')
     @patch('sheets.call')
@@ -241,14 +241,14 @@ class WebhookTest(unittest.TestCase):
 
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32)
     @patch('main.ask', return_value='respuesta')
-    @patch('sheets.call', side_effect=['notice','thanks','allowed',None,None,None])
+    @patch('sheets.call', side_effect=['notice','pending','thanks','allowed',None,None,None])
     def test_sheets_conversation(self, bridge, ask):
         self.post('privado')
-        self.post('confirmo', mid='2')
+        self.post('Ana', mid='2')
         ask.assert_not_called()
         self.assertNotIn('privado', str(bridge.call_args_list))
         self.post('consulta', mid='3')
-        self.assertEqual([c.args[0] for c in bridge.call_args_list], ['consent','consent','consent','lookup','save','sent'])
+        self.assertEqual([c.args[0] for c in bridge.call_args_list], ['profile','profile','name','profile','lookup','save','sent'])
         self.assertEqual(bridge.call_args_list[-2].kwargs['prompt'], 'consulta')
 
     @patch.dict(main.os.environ, D1_ACCOUNT_ID='a'*32, D1_DATABASE_ID='00000000-0000-0000-0000-000000000000', D1_API_TOKEN='test')
@@ -268,7 +268,7 @@ class WebhookTest(unittest.TestCase):
         with patch('audit.urlopen', side_effect=cloudflare):
             main.audit.initialize()
             self.post('primer mensaje')
-            self.post('CONFIRMO', mid='2')
+            self.post('Ana', mid='2')
             self.post('consulta registrada', mid='3')
             main.processed.clear()
             main.audit.initialize()
@@ -277,7 +277,7 @@ class WebhookTest(unittest.TestCase):
             with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
-                                 ['Teléfono', 'Pregunta', '456', 'consulta registrada'])
+                                 ['Teléfono', 'Nombre', 'Pregunta', '456', 'Ana', 'consulta registrada'])
         with patch('audit.urlopen', side_effect=TimeoutError):
             self.assertEqual(self.post('otro mensaje', mid='4')[0], '503 Service Unavailable')
         disk.assert_not_called()

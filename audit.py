@@ -15,7 +15,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 SCHEMA = ('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, phone TEXT NOT NULL, '
           'prompt TEXT NOT NULL, reply TEXT NOT NULL, sent INTEGER DEFAULT 0)',
-          'CREATE TABLE IF NOT EXISTS consent (phone TEXT PRIMARY KEY, accepted INTEGER NOT NULL, confirmation TEXT)')
+          'CREATE TABLE IF NOT EXISTS consent (phone TEXT PRIMARY KEY, accepted INTEGER NOT NULL, confirmation TEXT)',
+          'CREATE TABLE IF NOT EXISTS students (phone TEXT PRIMARY KEY, name TEXT, notice_id TEXT, confirmation TEXT)')
 
 
 def external():
@@ -122,7 +123,7 @@ def export(destination):
         cells = []
         for col, value in enumerate(values):
             clean = re.sub(r'[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]', '', value)
-            cells.append(f'<c t="inlineStr" s="{col}"><is><t xml:space="preserve">' + escape(clean) + '</t></is></c>')
+            cells.append(f'<c t="inlineStr" s="{int(col == 2)}"><is><t xml:space="preserve">' + escape(clean) + '</t></is></c>')
         return ('<row>' + ''.join(cells) + '</row>').encode()
 
     ns = 'http://schemas.openxmlformats.org/'
@@ -143,11 +144,11 @@ def export(destination):
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''')
         book.writestr('xl/workbook.xml', f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Consultas" sheetId="1" r:id="rId1"/></sheets></workbook>')
         with book.open('xl/worksheets/sheet1.xml', 'w') as xml:
-            xml.write(f'<worksheet xmlns="{sheet}"><sheetFormatPr defaultRowHeight="30"/><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="90" customWidth="1"/></cols><sheetData>'.encode())
-            xml.write(row(('Teléfono', 'Pregunta')))
+            xml.write(f'<worksheet xmlns="{sheet}"><sheetFormatPr defaultRowHeight="30"/><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="30" customWidth="1"/><col min="3" max="3" width="90" customWidth="1"/></cols><sheetData>'.encode())
+            xml.write(row(('Teléfono', 'Nombre', 'Pregunta')))
             last = 0
             while True:
-                rows = list(db.execute('SELECT rowid,phone,prompt FROM messages WHERE sent=1 AND rowid>? ORDER BY rowid LIMIT 50', (last,)))
+                rows = list(db.execute("SELECT m.rowid,m.phone,COALESCE(s.name,''),m.prompt FROM messages m LEFT JOIN students s ON m.phone=s.phone WHERE m.sent=1 AND m.rowid>? ORDER BY m.rowid LIMIT 50", (last,)))
                 for last, *values in rows:
                     xml.write(row(values))
                 if len(rows) < 50:

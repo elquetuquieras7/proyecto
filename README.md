@@ -37,7 +37,7 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
 
 Antes de activarla, acuerda con el establecimiento quién puede revisar los mensajes, la autorización necesaria para menores y un plazo de borrado (incluidas copias y exportaciones). No hay eliminación automática. Limita el acceso al disco y a la consola a personal autorizado. No uses el registro como única evidencia para sancionar.
 
-El primer mensaje recibe el aviso, incluso si dice `CONFIRMO`. Antes de aceptar se conserva únicamente el número y el estado pendiente, no las consultas. `NO` explica que el tutor requiere autorización; otra pregunta repite el aviso. Después del aviso, `CONFIRMO` o `ACEPTO` habilitan el tutor desde la siguiente consulta. La decisión se guarda por número en SQLite y sobrevive a reinicios. Las aceptaciones de versiones anteriores estaban en memoria: esos usuarios deberán confirmar una vez tras la actualización.
+El primer mensaje recibe un aviso que explica el registro y pide un nombre de pila o apodo. Al responder con ese nombre se autoriza el registro; no hace falta escribir `CONFIRMO`. `NO` mantiene el tutor bloqueado. Ni el saludo inicial ni el nombre se tratan como preguntas. El nombre queda asociado al número entre reinicios. También se pide una vez a contactos anteriores sin nombre. El Excel conserva el historial y muestra **Teléfono, Nombre y Pregunta**; si el número aún no tiene nombre, esa celda queda vacía.
 
 Con Google Drive se actualiza una sola hoja y el enlace no cambia. Los modos de almacenamiento anteriores siguen disponibles para instalaciones existentes.
 

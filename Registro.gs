@@ -18,7 +18,8 @@ function doPost(e) {
       return s;
     }
     const msgs = tab('Consultas', ['Número','Consulta','Respuesta','ID','Enviado']);
-    const cons = tab('Autorizaciones', ['Número','Estado','Confirmación']);
+    const cons = tab('Estudiantes', ['Teléfono','Nombre','Aviso','Confirmación']);
+    if (!msgs.getRange(1,6).getValue()) msgs.getRange(1,6).setValue('Nombre');
     function find(s, col, key) {
       if (!key || s.getLastRow() < 2) return 0;
       const cell = s.getRange(2,col,s.getLastRow()-1,1).createTextFinder(String(key)).matchEntireCell(true).matchCase(true).findNext();
@@ -30,18 +31,23 @@ function doPost(e) {
     }
     let value = null;
     if (p.action === 'report' || p.action === 'init') value = 'https://docs.google.com/spreadsheets/d/' + id + '/edit#gid=' + msgs.getSheetId();
-    else if (p.action === 'consent') {
+    else if (p.action === 'profile' || p.action === 'name') {
       const row = find(cons,1,p.phone);
-      if (!row) {write(cons,cons.getLastRow()+1,1,[p.phone,'pendiente','']); value = 'notice';}
+      if (!row) {write(cons,cons.getLastRow()+1,1,[p.phone,'',p.mid,'']); value = 'notice';}
       else {
-        const [state,mid] = cons.getRange(row,2,1,2).getDisplayValues()[0];
-        if (state === 'aceptado') value = mid === p.mid ? 'thanks' : 'allowed';
-        else if (p.choice === 'accept') {write(cons,row,2,['aceptado',p.mid]); value = 'thanks';}
-        else value = p.choice === 'reject' ? 'declined' : 'notice';
+        const [name,notice,mid] = cons.getRange(row,2,1,3).getDisplayValues()[0];
+        if (notice === p.mid) value = 'notice';
+        else if (name) value = mid === p.mid ? 'thanks' : 'allowed';
+        else if (p.action === 'name' && p.name) {write(cons,row,2,[p.name,notice,p.mid]); value = 'thanks';}
+        else value = 'pending';
       }
     } else if (['lookup','save','sent'].includes(p.action)) {
       const row = find(msgs,4,p.mid);
-      if (p.action === 'save' && !row) write(msgs,msgs.getLastRow()+1,1,[p.phone,p.prompt,p.reply,p.mid,'no']);
+      if (p.action === 'save' && !row) {
+        const student = find(cons,1,p.phone);
+        if (!student) throw Error();
+        write(msgs,msgs.getLastRow()+1,1,[p.phone,p.prompt,p.reply,p.mid,'no',cons.getRange(student,2).getDisplayValue()]);
+      }
       if (p.action === 'sent') {if (!row) throw Error(); write(msgs,row,5,['sí']);}
       if (p.action === 'lookup' && row) {
         const [reply,,sent] = msgs.getRange(row,3,1,3).getDisplayValues()[0]; value = [reply,sent === 'sí'];

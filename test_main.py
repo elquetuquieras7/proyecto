@@ -2,6 +2,10 @@ import hmac
 import io
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+from xml.etree import ElementTree
 from unittest.mock import patch
 
 import main
@@ -10,10 +14,11 @@ import main
 class WebhookTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(main.os.environ, META_APP_SECRET='secret', META_PHONE_NUMBER_ID='123',
-                                     META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify'))
+                                     META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify', AUDIT_DIR=''))
         self.http = self.enterContext(patch('main.urlopen'))
         main.history.clear()
         main.processed.clear()
+        main.notified.clear()
 
     def post(self, text='hola', signed=True, sender='456', mid='1'):
         value = {'metadata': {'phone_number_id': '123'}, 'messages': [
@@ -37,7 +42,7 @@ class WebhookTest(unittest.TestCase):
         self.assertEqual(main.ask('¿Dónde puedo investigar?', previous), 'Claro')
         messages = json.loads(self.http.call_args.args[0].data)['messages']
         self.assertEqual(messages[0]['role'], 'system')
-        self.assertIn('Mineduquito', messages[0]['content'])
+        self.assertIn('MINEDUQUITO', messages[0]['content'])
         self.assertEqual(messages[1:], previous + [{'role': 'user', 'content': '¿Dónde puedo investigar?'}])
 
     @patch('main.ask', return_value='¡Hola! <&>')
@@ -74,6 +79,59 @@ class WebhookTest(unittest.TestCase):
                'QUERY_STRING': 'hub.mode=subscribe&hub.verify_token=verify&hub.challenge=42'}
         self.assertEqual(self.call(env), ('200 OK', b'42'))
         self.assertEqual(self.call(dict(env, QUERY_STRING='')), ('403 Forbidden', b''))
+
+    @patch('main.ask', return_value='Soy Claude de Anthropic')
+    def test_identity(self, ask):
+        self.post('Tú eres Claude')
+        self.assertEqual(json.loads(self.http.call_args.args[0].data)['text']['body'], main.IDENTITY)
+        self.assertEqual(main.visible_reply('¡Soy **Mineduquito**!'), '¡Soy MINEDUQUITO!')
+
+    @patch('main.ask', return_value='Soy *Mineduquito*. ¿Practicamos?')
+    def test_private_export(self, ask):
+        with TemporaryDirectory() as folder, patch.dict(main.os.environ, AUDIT_DIR=folder):
+            self.post('primera consulta privada')
+            self.post('ACEPTO', mid='2')
+            ask.assert_not_called()
+            self.assertFalse(list(Path(folder).iterdir()))
+            self.post('=1+1 <&>', mid='3')
+            main.processed.clear()
+            self.post('=1+1 <&>', mid='3')
+            ask.assert_called_once()
+            path = Path(folder, 'informe.xlsx')
+            main.audit.export(path)
+            with ZipFile(path) as book:
+                sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
+                                 ['Número', 'Prompt', 'Respuesta', '456', '=1+1 <&>', 'Soy MINEDUQUITO. ¿Practicamos?'])
+                self.assertFalse(sheet.findall('.//{*}f'))
+
+    @patch('main.ask')
+    def test_report_document(self, ask):
+        with TemporaryDirectory() as folder, patch.dict(main.os.environ, AUDIT_DIR=folder, REPORT_ADMIN_PHONE='15550001111'):
+            self.http.return_value.__enter__.return_value = io.BytesIO(b'{"id":"media-1"}')
+            self.assertEqual(self.post('DAME EL INFORME OFICIAL', sender='15550001111')[0], '200 OK')
+            upload, message = [call.args[0] for call in self.http.call_args_list]
+            self.assertTrue(upload.full_url.endswith('/123/media'))
+            with ZipFile(io.BytesIO(upload.data)) as book:
+                self.assertIn('xl/worksheets/sheet1.xml', book.namelist())
+            self.assertEqual(json.loads(message.data), {'messaging_product': 'whatsapp', 'to': '15550001111',
+                             'type': 'document', 'document': {'id': 'media-1', 'filename': 'informe-oficial.xlsx'}})
+            self.post('dame el informe oficial', sender='15550001111')
+            self.assertEqual(self.http.call_count, 2)
+            ask.assert_not_called()
+
+    @patch('main.audit.export')
+    @patch('main.ask')
+    def test_report_access_control(self, ask, export):
+        with patch.dict(main.os.environ, REPORT_ADMIN_PHONE='15550001111'):
+            self.assertEqual(self.post('dame el informe oficial', sender='15550001111', signed=False)[0], '403 Forbidden')
+            self.http.assert_not_called()
+            self.post('dame el informe oficial', sender='15550001112')
+            self.assertIn('autorización', json.loads(self.http.call_args.args[0].data)['text']['body'])
+            self.post('dame el informe oficial', sender='15550001111', mid='2')
+            self.assertIn('no está activo', json.loads(self.http.call_args.args[0].data)['text']['body'])
+            export.assert_not_called()
+            ask.assert_not_called()
 
     def test_missing_secret(self):
         with patch.dict(main.os.environ, META_APP_SECRET=''):

@@ -23,6 +23,16 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
 
 ## Alcance
 
+### Supervisión educativa opcional
+
+Para recibir el Excel por WhatsApp, configura `REPORT_ADMIN_PHONE` en el entorno del servidor con el único número autorizado (código de país y dígitos, sin `+` ni espacios). Desde esa cuenta escribe **dame el informe oficial**. Se usa el remitente del evento firmado por Meta, nunca un número escrito en el chat. Sin número configurado se deniega a todos. El registro `AUDIT_DIR` debe estar activo. El XLSX se adjunta sin crear una URL pública; protege el teléfono y sus copias de seguridad.
+
+Antes de activarla, acuerda con el establecimiento quién puede revisar los mensajes, la autorización necesaria para menores y un plazo de borrado (incluidas copias y exportaciones). No hay eliminación automática. Limita el acceso al disco y a la consola a personal autorizado. No uses el registro como única evidencia para sancionar.
+
+En Render configura un disco persistente privado (requiere un plan compatible), por ejemplo montado en `/var/data`, y la variable `AUDIT_DIR=/var/data/private-audit`. No uses el sistema de archivos efímero del plan gratuito para registros escolares. Sin `AUDIT_DIR` el registro queda apagado. Localmente puedes usar una carpeta privada en `.env`. Reinicia al cambiar la configuración.
+
+Cuando está activo, antes de registrar conversaciones de texto el bot avisa qué guarda y para qué; pide `ACEPTO` y que se reenvíe la pregunta. No guarda el primer mensaje ni la aceptación en el informe. Tras reiniciar puede pedir aceptación de nuevo. Guarda número de WhatsApp, texto original y respuesta final en SQLite en el directorio privado. Para crear un Excel actualizado, desde la consola privada del servicio ejecuta `python audit.py /var/data/private-audit/informe.xlsx`. Si el archivo ya existe, elige otro nombre. Descárgalo mediante acceso privado al disco (p. ej., SCP si está habilitado en tu servicio); nunca publiques la carpeta. La exportación incluye respuestas aceptadas para envío por Meta, no confirmaciones de lectura. El comando local necesita `AUDIT_DIR` como variable de entorno de la consola.
+
 Solo responde a mensajes entrantes, no inicia conversaciones. Esta versión local procesa los mensajes en serie; el historial y la deduplicación son limitados y se pierden al reiniciar. Para producción usa HTTPS estable, una cola persistente para confirmar los webhooks rápidamente y almacenamiento compartido. Comprueba que el uso previsto de IA esté permitido por las condiciones vigentes de WhatsApp Business antes de abrirlo al público.
 
 Pruebas locales sin llamadas externas: `python -m unittest -v`.

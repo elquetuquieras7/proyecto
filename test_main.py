@@ -14,11 +14,13 @@ import main
 class WebhookTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(main.os.environ, META_APP_SECRET='secret', META_PHONE_NUMBER_ID='123',
-                                     META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify', AUDIT_DIR=''))
+                                     META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify',
+                                     AUDIT_DIR=self.enterContext(TemporaryDirectory())))
+        with main.audit.database() as db:
+            db.executemany('INSERT INTO consent(phone,accepted) VALUES(?,1)', [('456',), ('789',)])
         self.http = self.enterContext(patch('main.urlopen'))
         main.history.clear()
         main.processed.clear()
-        main.notified.clear()
 
     def post(self, text='hola', signed=True, sender='456', mid='1'):
         value = {'metadata': {'phone_number_id': '123'}, 'messages': [
@@ -92,7 +94,7 @@ class WebhookTest(unittest.TestCase):
             self.post('primera consulta privada')
             self.post('ACEPTO', mid='2')
             ask.assert_not_called()
-            self.assertFalse(list(Path(folder).iterdir()))
+            self.assertFalse(list(Path(folder).glob('*.xlsx')))
             self.post('=1+1 <&>', mid='3')
             main.processed.clear()
             self.post('=1+1 <&>', mid='3')
@@ -104,10 +106,7 @@ class WebhookTest(unittest.TestCase):
                                  ['Número', 'Prompt', 'Respuesta', '456', '=1+1 <&>', 'Soy MINEDUQUITO. ¿Practicamos?'])
                 self.assertFalse(sheet.findall('.//{*}f'))
             main.processed.clear()
-            main.notified.clear()
             main.history.clear()
-            self.post('hola de nuevo', mid='4')
-            self.post('ACEPTO', mid='5')
             self.post('segunda consulta', mid='6')
             self.assertEqual(list(Path(folder).glob('*.xlsx')), [path])
             with ZipFile(path) as book:
@@ -119,6 +118,29 @@ class WebhookTest(unittest.TestCase):
                 main.audit.refresh_report()
             self.assertEqual(path.read_bytes(), original)
             self.assertFalse(list(Path(folder).glob('*.tmp')))
+
+    @patch('main.ask', return_value='Respuesta educativa')
+    def test_consent_before_tutoring(self, ask):
+        sender = '1000'
+        for mid, (text, expected) in enumerate([('CONFIRMO', main.NOTICE), ('No autorizo', main.DECLINED),
+                                               ('una pregunta privada', main.NOTICE), ('¡Confirmo!', 'Gracias')]):
+            self.post(text, sender=sender, mid=str(mid))
+            self.assertIn(expected, json.loads(self.http.call_args.args[0].data)['text']['body'])
+        ask.assert_not_called()
+        with main.audit.database() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (0,))
+        main.processed.clear()
+        self.post('¡Confirmo!', sender=sender, mid='3')
+        ask.assert_not_called()
+        self.post('¿Qué es una célula?', sender=sender, mid='4')
+        ask.assert_called_once()
+
+    @patch.dict(main.os.environ, AUDIT_DIR='', RENDER='true')
+    def test_render_storage(self):
+        with patch('os.path.ismount', return_value=False), self.assertRaises(OSError):
+            main.audit.storage_folder()
+        with patch('os.path.ismount', return_value=True):
+            self.assertEqual(main.audit.storage_folder(), Path('/var/data/private-audit'))
 
     @patch('main.ask')
     def test_report_document(self, ask):
@@ -143,8 +165,9 @@ class WebhookTest(unittest.TestCase):
             self.http.assert_not_called()
             self.post('dame el informe oficial', sender='15550001112')
             self.assertIn('autorización', json.loads(self.http.call_args.args[0].data)['text']['body'])
-            self.post('dame el informe oficial', sender='15550001111', mid='2')
-            self.assertIn('no está activo', json.loads(self.http.call_args.args[0].data)['text']['body'])
+            with patch('main.audit.storage_folder', side_effect=OSError):
+                self.post('dame el informe oficial', sender='15550001111', mid='2')
+            self.assertIn('disco persistente', json.loads(self.http.call_args.args[0].data)['text']['body'])
             export.assert_not_called()
             ask.assert_not_called()
 

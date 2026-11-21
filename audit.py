@@ -10,15 +10,27 @@ from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
 
 
+def storage_folder():
+    configured = os.getenv('AUDIT_DIR', '').strip()
+    if configured:
+        return Path(configured)
+    if os.getenv('RENDER'):
+        if not os.path.ismount('/var/data'):
+            raise OSError('Monta un disco persistente en /var/data o configura AUDIT_DIR dentro de tu disco existente.')
+        return Path('/var/data/private-audit')
+    return Path(__file__).with_name('private-audit')
+
+
 @contextmanager
 def database():
-    folder = Path(os.environ['AUDIT_DIR'])
+    folder = storage_folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     conn = sqlite3.connect(folder / 'mensajes.sqlite3')
     try:
         with conn:
             conn.execute('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, phone TEXT NOT NULL, '
                          'prompt TEXT NOT NULL, reply TEXT NOT NULL, sent INTEGER DEFAULT 0)')
+            conn.execute('CREATE TABLE IF NOT EXISTS consent (phone TEXT PRIMARY KEY, accepted INTEGER NOT NULL, confirmation TEXT)')
             yield conn
     finally:
         conn.close()
@@ -52,7 +64,7 @@ def export(destination):
 
 
 def refresh_report():
-    folder = Path(os.environ['AUDIT_DIR'])
+    folder = storage_folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = folder / 'informe-oficial.xlsx'
     if target.exists() and not (folder / 'mensajes.sqlite3').is_file():

@@ -23,15 +23,17 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
 
 ## Alcance
 
-### Supervisión educativa opcional
+### Registro obligatorio para usar el tutor
 
 Para recibir el Excel por WhatsApp, configura `REPORT_ADMIN_PHONE` en el entorno del servidor con el único número autorizado (código de país y dígitos, sin `+` ni espacios). Desde esa cuenta escribe **dame el informe oficial**. Se usa el remitente del evento firmado por Meta, nunca un número escrito en el chat. Sin número configurado se deniega a todos. El registro `AUDIT_DIR` debe estar activo. El XLSX se adjunta sin crear una URL pública; protege el teléfono y sus copias de seguridad.
 
 Antes de activarla, acuerda con el establecimiento quién puede revisar los mensajes, la autorización necesaria para menores y un plazo de borrado (incluidas copias y exportaciones). No hay eliminación automática. Limita el acceso al disco y a la consola a personal autorizado. No uses el registro como única evidencia para sancionar.
 
-En Render configura un disco persistente privado (requiere un plan compatible), por ejemplo montado en `/var/data`, y la variable `AUDIT_DIR=/var/data/private-audit`. No uses el sistema de archivos efímero del plan gratuito para registros escolares. Sin `AUDIT_DIR` el registro queda apagado. Localmente puedes usar una carpeta privada en `.env`. Reinicia al cambiar la configuración.
+Antes de desplegar en Render, monta un disco persistente privado en `/var/data` (requiere un plan compatible, no el gratuito). Si ya tienes datos, conserva el disco y la misma ruta de `AUDIT_DIR`. Si no defines la variable, se detecta el montaje `/var/data` y se usa `/var/data/private-audit`. Para otro montaje, define `AUDIT_DIR` dentro de ese disco. Localmente se usa `private-audit` junto al código por defecto. Si no puede abrir el registro, el servicio no arranca: consulta el error en Logs. No apuntes a una carpeta efímera.
 
-Antes de registrar consultas, el bot avisa y pide `ACEPTO`; no guarda el primer mensaje ni la aceptación en el informe. Tras reiniciar puede pedir aceptación de nuevo. En `AUDIT_DIR`, `mensajes.sqlite3` conserva el historial y `informe-oficial.xlsx` es el único libro oficial. Después de cada respuesta registrada cuyo envío acepta Meta, el bot actualiza ese mismo libro con todas las filas, sin duplicar reintentos. No edites el Excel manualmente: se reconstruye desde SQLite. WhatsApp entrega una copia al momento de pedirla, no un documento sincronizado. Conserva el mismo disco entre despliegues y configura copias de seguridad privadas de la base para poder recuperarte de un fallo del almacenamiento.
+El primer mensaje recibe el aviso, incluso si dice `CONFIRMO`. Antes de aceptar se conserva únicamente el número y el estado pendiente, no las consultas. `NO` explica que el tutor requiere autorización; otra pregunta repite el aviso. Después del aviso, `CONFIRMO` o `ACEPTO` habilitan el tutor desde la siguiente consulta. La decisión se guarda por número en SQLite y sobrevive a reinicios. Las aceptaciones de versiones anteriores estaban en memoria: esos usuarios deberán confirmar una vez tras la actualización.
+
+En `AUDIT_DIR`, `mensajes.sqlite3` conserva el historial y `informe-oficial.xlsx` es el único libro oficial. Después de cada respuesta registrada cuyo envío acepta Meta, el bot actualiza ese mismo libro con todas las filas, sin duplicar reintentos. No edites el Excel manualmente: se reconstruye desde SQLite. WhatsApp entrega una copia al momento de pedirla, no un documento sincronizado. Conserva el mismo disco entre despliegues y configura copias de seguridad privadas de la base para poder recuperarte de un fallo del almacenamiento.
 
 Solo responde a mensajes entrantes, no inicia conversaciones. Esta versión local procesa los mensajes en serie; el historial y la deduplicación son limitados y se pierden al reiniciar. Para producción usa HTTPS estable, una cola persistente para confirmar los webhooks rápidamente y almacenamiento compartido. Comprueba que el uso previsto de IA esté permitido por las condiciones vigentes de WhatsApp Business antes de abrirlo al público.
 

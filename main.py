@@ -27,11 +27,11 @@ Sugiere dónde buscar según la materia (por ejemplo, la Biblioteca Nacional Dig
 No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben verificar. No inventes enlaces, citas ni fuentes consultadas."""
 history = OrderedDict()
 processed = OrderedDict()
-notified = OrderedDict()
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
 NOTICE = ('Soy MINEDUQUITO. Para revisar el uso educativo, los responsables del programa podrán ver tu número, '
           'tus próximas consultas y mis respuestas. No envíes información sensible. Si estás de acuerdo, '
-          'responde ACEPTO y luego envía tu pregunta. Si no, no se registrará tu consulta.')
+          'responde CONFIRMO o ACEPTO. Si no autorizas, responde NO. No guardaré esta consulta.')
+DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, responde CONFIRMO.'
 
 
 def visible_reply(reply):
@@ -95,10 +95,11 @@ def official_report(sender):
     if not re.fullmatch(r'[1-9][0-9]{6,14}', admin) or sender != admin:
         send_reply(sender, 'No tienes autorización para solicitar ese informe.')
         return
-    if not os.getenv('AUDIT_DIR'):
-        send_reply(sender, 'El registro escolar no está activo; no hay un informe disponible.')
+    try:
+        report = audit.refresh_report()
+    except (OSError, sqlite3.Error):
+        send_reply(sender, 'No pude acceder al informe. Revisa en Render el disco persistente, AUDIT_DIR y los permisos de escritura.')
         return
-    report = audit.refresh_report()
     filename = report.name
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     boundary = secrets.token_hex(24)
@@ -113,6 +114,23 @@ def official_report(sender):
     send_message(admin, 'document', {'id': media_id, 'filename': filename})
 
 
+def consent_reply(sender, mid, text):
+    answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
+    with audit.database() as db:
+        state = db.execute('SELECT accepted, confirmation FROM consent WHERE phone=?', (sender,)).fetchone()
+        if state is None:
+            db.execute('INSERT INTO consent(phone,accepted) VALUES(?,0)', (sender,))
+            return NOTICE
+        if state[0]:
+            return 'Gracias. Ahora envíame tu consulta.' if state[1] == mid else None
+        if answer in ('confirmo', 'acepto', 'autorizo', 'sí', 'si', 'sí autorizo', 'si autorizo'):
+            db.execute('UPDATE consent SET accepted=1, confirmation=? WHERE phone=?', (mid, sender))
+            return 'Gracias. Ahora envíame tu consulta.'
+        if answer in ('no', 'rechazo', 'no acepto', 'no autorizo', 'no confirmo'):
+            return DECLINED
+        return NOTICE
+
+
 def handle_message(msg):
     mid, sender = msg.get('id'), msg.get('from')
     if not mid or not sender or mid in processed:
@@ -121,17 +139,14 @@ def handle_message(msg):
         official_report(sender)
         mark_processed(mid)
         return
-    logging = bool(os.getenv('AUDIT_DIR')) and msg.get('type') == 'text'
-    if logging and not notified.get(sender):
-        accepted = sender in notified and msg['text']['body'].strip().upper() == 'ACEPTO'
-        send_reply(sender, 'Gracias. Ahora envíame tu consulta.' if accepted else NOTICE)
-        notified[sender] = accepted
-        notified.move_to_end(sender)
-        if len(notified) > 4096:
-            notified.popitem(last=False)
+    logging = msg.get('type') == 'text'
+    raw_text = msg.get('text', {}).get('body', '') if logging else ''
+    gate = consent_reply(sender, mid, raw_text)
+    if gate is not None:
+        send_reply(sender, gate)
         mark_processed(mid)
         return
-    text = msg.get('text', {}).get('body', '').strip()[:4000] if msg.get('type') == 'text' else ''
+    text = raw_text.strip()[:4000]
     previous = history.get(sender, [])
     remember = False
     reply = 'Por ahora solo puedo leer texto. ¿Qué quieres consultar?'
@@ -226,6 +241,11 @@ class WebhookHandler(WSGIRequestHandler):
 
 if __name__ == '__main__':
     load_config()
+    try:
+        with audit.database():
+            pass
+    except (sqlite3.Error, OSError) as exc:
+        raise SystemExit(f'No se puede iniciar el registro escolar: {exc}') from None
     host = os.getenv('BIND_HOST', '127.0.0.1')
     port = int(os.getenv('PORT', '8000'))
     with make_server(host, port, app, handler_class=WebhookHandler) as server:

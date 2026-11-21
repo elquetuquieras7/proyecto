@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+from urllib.error import HTTPError
 from xml.etree import ElementTree
 from unittest.mock import patch
 
@@ -176,6 +177,21 @@ class WebhookTest(unittest.TestCase):
         with patch.dict(main.os.environ, META_APP_SECRET=''):
             self.assertEqual(self.post()[0], '503 Service Unavailable')
             self.http.assert_not_called()
+
+    def test_diagnostico_meta(self):
+        self.http.side_effect = HTTPError('https://example.test', 401, 'mensaje secreto', {},
+                                         io.BytesIO(b'{"error":{"code":190,"message":"token privado"}}'))
+        with self.assertLogs(level='WARNING') as logs:
+            self.assertEqual(self.post(text='pregunta privada', sender='123456789')[0], '503 Service Unavailable')
+        self.assertEqual(logs.records[0].getMessage(), 'Diagnostico 503: WhatsApp http=401 codigo=190')
+
+    @patch.dict(main.os.environ, TURSO_DATABASE_URL='libsql://demo.turso.io', TURSO_AUTH_TOKEN='test')
+    @patch('audit.urlopen', side_effect=TimeoutError('dato privado'))
+    def test_diagnostico_turso(self, _):
+        with self.assertLogs(level='WARNING') as logs:
+            self.assertEqual(self.post()[0], '503 Service Unavailable')
+        self.assertEqual(logs.records[0].getMessage(), 'Diagnostico 503: procesamiento con Turso')
+        self.http.assert_not_called()
 
     @patch.dict(main.os.environ, TURSO_DATABASE_URL='libsql://demo.turso.io', TURSO_AUTH_TOKEN='test')
     @patch('main.ask', return_value='cuatro')

@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -12,6 +13,7 @@ import sheets
 from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import parse_qs
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
@@ -80,10 +82,32 @@ def meta_request(endpoint, data, content_type):
                   'Authorization': 'Bearer ' + os.environ['META_ACCESS_TOKEN']})
 
 
+class MetaUnavailable(OSError):
+    pass
+
+
+def open_meta(req, timeout):
+    try:
+        return urlopen(req, timeout=timeout)
+    except HTTPError as exc:
+        code = None
+        try:
+            with exc:
+                code = json.loads(exc.read(16384))['error']['code']
+        except (OSError, TypeError, ValueError, KeyError):
+            pass
+        detail = f' http={exc.code}'
+        if type(code) is int:
+            detail += f' codigo={code}'
+        raise MetaUnavailable(detail) from None
+    except OSError:
+        raise MetaUnavailable(' fallo_de_red') from None
+
+
 def send_message(sender, kind, payload):
     body = {'messaging_product': 'whatsapp', 'to': sender, 'type': kind, kind: payload}
     req = meta_request('messages', json.dumps(body).encode(), 'application/json')
-    with urlopen(req, timeout=9):
+    with open_meta(req, timeout=9):
         pass
 
 
@@ -114,7 +138,7 @@ def official_report(sender):
               f'--{boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\n{mime}\r\n'
               f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n')
     data = prefix.encode() + report + f'\r\n--{boundary}--\r\n'.encode()
-    with urlopen(meta_request('media', data, f'multipart/form-data; boundary={boundary}'), timeout=30) as response:
+    with open_meta(meta_request('media', data, f'multipart/form-data; boundary={boundary}'), timeout=30) as response:
         media_id = json.load(response).get('id')
     if not isinstance(media_id, str) or not media_id:
         raise OSError('Meta no confirmó la subida del documento')
@@ -229,6 +253,7 @@ def app(env, start):
     if env['REQUEST_METHOD'] != 'POST':
         return respond('405 Method Not Allowed')
     if not os.getenv('META_APP_SECRET'):
+        logging.warning('Diagnostico 503: falta META_APP_SECRET')
         return respond('503 Service Unavailable')
     try:
         size = int(env.get('CONTENT_LENGTH') or 0)
@@ -252,7 +277,12 @@ def app(env, start):
                             handle_message(msg)
     except (TypeError, AttributeError, ValueError):
         return respond('400 Bad Request')
+    except MetaUnavailable as exc:
+        logging.warning('Diagnostico 503: WhatsApp%s', exc)
+        return respond('503 Service Unavailable')
     except (OSError, sqlite3.Error):
+        backend = 'Sheets' if sheets.enabled() else 'Turso' if audit.turso_enabled() else 'registro'
+        logging.warning('Diagnostico 503: procesamiento con %s', backend)
         return respond('503 Service Unavailable')
     return respond('200 OK')
 

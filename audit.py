@@ -62,7 +62,7 @@ def storage_folder():
         return Path(configured)
     if os.getenv('RENDER'):
         if not os.path.ismount('/var/data'):
-            raise OSError('Configura Cloudflare D1 en Render Free, o usa un disco persistente en un plan compatible.')
+            raise OSError('Configura SHEETS_SCRIPT_URL y SHEETS_SECRET para usar Google Drive sin disco en Render Free.')
         return Path('/var/data/private-audit')
     return Path(__file__).with_name('private-audit')
 

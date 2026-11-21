@@ -8,6 +8,7 @@ import sqlite3
 import secrets
 import unicodedata
 import audit
+import sheets
 from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -91,9 +92,15 @@ def send_reply(sender, reply):
 
 
 def official_report(sender):
-    admin = os.getenv('REPORT_ADMIN_PHONE', '')
-    if not re.fullmatch(r'[1-9][0-9]{6,14}', admin) or sender != admin:
+    admins = {item.strip() for item in os.getenv('REPORT_ADMIN_PHONE', '').split(',')}
+    if not re.fullmatch(r'[1-9][0-9]{6,14}', sender) or sender not in admins:
         send_reply(sender, 'No tienes autorización para solicitar ese informe.')
+        return
+    if sheets.enabled():
+        link = sheets.call('report')
+        if not isinstance(link, str) or not re.fullmatch(r'https://docs\.google\.com/spreadsheets/d/[\w-]+/edit(?:#gid=\d+)?', link):
+            raise OSError('Enlace del informe no válido')
+        send_reply(sender, 'Informe oficial: ' + link)
         return
     try:
         report = audit.report_bytes()
@@ -111,11 +118,19 @@ def official_report(sender):
         media_id = json.load(response).get('id')
     if not isinstance(media_id, str) or not media_id:
         raise OSError('Meta no confirmó la subida del documento')
-    send_message(admin, 'document', {'id': media_id, 'filename': filename})
+    send_message(sender, 'document', {'id': media_id, 'filename': filename})
 
 
 def consent_reply(sender, mid, text):
     answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
+    accept = answer in ('confirmo', 'acepto', 'autorizo', 'sí', 'si', 'sí autorizo', 'si autorizo')
+    reject = answer in ('no', 'rechazo', 'no acepto', 'no autorizo', 'no confirmo')
+    if sheets.enabled():
+        state = sheets.call('consent', phone=sender, mid=mid, choice='accept' if accept else 'reject' if reject else '')
+        replies = {'notice': NOTICE, 'declined': DECLINED, 'thanks': 'Gracias. Ahora envíame tu consulta.', 'allowed': None}
+        if state not in replies:
+            raise OSError('Estado de autorización no válido')
+        return replies[state]
     with audit.database() as db:
         state = db.execute('SELECT accepted, confirmation FROM consent WHERE phone=?', (sender,)).fetchone()
         if state is None:
@@ -123,10 +138,10 @@ def consent_reply(sender, mid, text):
             return NOTICE
         if state[0]:
             return 'Gracias. Ahora envíame tu consulta.' if state[1] == mid else None
-        if answer in ('confirmo', 'acepto', 'autorizo', 'sí', 'si', 'sí autorizo', 'si autorizo'):
+        if accept:
             db.execute('UPDATE consent SET accepted=1, confirmation=? WHERE phone=?', (mid, sender))
             return 'Gracias. Ahora envíame tu consulta.'
-        if answer in ('no', 'rechazo', 'no acepto', 'no autorizo', 'no confirmo'):
+        if reject:
             return DECLINED
         return NOTICE
 
@@ -152,10 +167,13 @@ def handle_message(msg):
     reply = 'Por ahora solo puedo leer texto. ¿Qué quieres consultar?'
     saved = None
     if logging:
-        with audit.database() as db:
-            saved = db.execute('SELECT reply,sent FROM messages WHERE id=?', (mid,)).fetchone()
+        if sheets.enabled():
+            saved = sheets.call('lookup', mid=mid)
+        else:
+            with audit.database() as db:
+                saved = db.execute('SELECT reply,sent FROM messages WHERE id=?', (mid,)).fetchone()
         if saved and saved[1]:
-            if not audit.external():
+            if not sheets.enabled() and not audit.external():
                 audit.refresh_report()
             return
     if saved:
@@ -166,12 +184,16 @@ def handle_message(msg):
             remember = True
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             reply = 'No pude preparar tu explicación ahora. Inténtalo nuevamente en un momento.'
-    if logging and not saved:
+    if logging and not saved and sheets.enabled():
+        sheets.call('save', mid=mid, phone=sender, prompt=raw_text, reply=reply)
+    elif logging and not saved:
         with audit.database() as db:
             db.execute('INSERT INTO messages(id,phone,prompt,reply) VALUES(?,?,?,?)',
                        (mid, sender, msg['text']['body'], reply))
     send_reply(sender, reply)
-    if logging:
+    if logging and sheets.enabled():
+        sheets.call('sent', mid=mid)
+    elif logging:
         with audit.database() as db:
             db.execute('UPDATE messages SET sent=1 WHERE id=?', (mid,))
         if not audit.external():
@@ -244,7 +266,10 @@ class WebhookHandler(WSGIRequestHandler):
 if __name__ == '__main__':
     load_config()
     try:
-        audit.initialize()
+        if sheets.enabled():
+            sheets.call('init')
+        else:
+            audit.initialize()
     except (sqlite3.Error, OSError) as exc:
         raise SystemExit(f'No se puede iniciar el registro escolar: {exc}') from None
     host = os.getenv('BIND_HOST', '127.0.0.1')

@@ -18,24 +18,26 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
    | `META_VERIFY_TOKEN` | Cadena aleatoria privada que eliges tú y repites en el panel al verificar el webhook |
 
    Revoca cualquier token compartido. Pega el token nuevo justo después de `META_ACCESS_TOKEN=`, sin comillas ni el prefijo `Bearer`. No publiques `.env`.
-3. Para alojarlo sin túnel, sube el proyecto a GitHub **sin `.env`**. En Render elige **New → Blueprint** o reutiliza el servicio existente. Configura los secretos anteriores y el almacenamiento D1 descrito abajo. El servicio gratuito puede suspenderse por inactividad.
+3. Para alojarlo sin túnel, sube el proyecto a GitHub **sin `.env`**. En Render elige **New → Blueprint** o reutiliza el servicio existente. Configura los secretos anteriores y el almacenamiento en Google Sheets descrito abajo. El servicio gratuito puede suspenderse por inactividad.
 4. Cuando el servicio esté **Live**, copia su URL HTTPS del panel de Render y añade `/whatsapp`. En **WhatsApp → Configuración → Webhook**, pega esa dirección y usa el mismo `META_VERIFY_TOKEN` configurado en Render. Verifica, suscribe el campo **messages** y comprueba que la app esté suscrita a la cuenta de WhatsApp Business del número. Desde un teléfono autorizado escribe «Hola» y luego haz una repregunta.
 
 ## Alcance
 
 ### Registro obligatorio para usar el tutor
 
-Para recibir el Excel por WhatsApp, configura `REPORT_ADMIN_PHONE` con el único número autorizado (código de país y dígitos, sin `+` ni espacios). Desde esa cuenta escribe **dame el informe oficial**. Se usa el remitente del evento firmado por Meta, nunca un número escrito en el chat. Sin número configurado se deniega a todos. El XLSX se adjunta sin crear una URL pública; protege el teléfono y sus copias de seguridad.
+**Configurar Google Drive una sola vez (sin disco ni Cloudflare):**
+
+1. Para el prototipo usa la hoja indicada en `Registro.gs`. Solo esa hoja admite acceso público de edición. Usa datos ficticios: quien tenga el enlace puede alterar o borrar el registro, y el ID del prototipo figura en el código. Para alumnos reales usa una hoja restringida distinta y configura `SPREADSHEET_ID`.
+2. En https://script.google.com crea un **proyecto independiente privado** con una cuenta que pueda editar la hoja. Pega `Registro.gs`. No vincules el proyecto a la hoja pública ni compartas el script. En Configuración del proyecto agrega la propiedad `SHEETS_SECRET` con una contraseña aleatoria exclusiva de al menos 32 caracteres.
+3. **Implementar → Nueva implementación → Aplicación web**: ejecutar como **yo** y acceso **cualquier persona** para que Render pueda hacer POST sin iniciar sesión. Autoriza el script y copia su URL terminada en `/exec`. Esto habilita el punto de entrada del script, **no comparte la hoja**. El script exige el secreto y solo permite acceso general no privado para la hoja de demostración. Si tu centro bloquea este tipo de implementación, consulta a su administrador. Si editas el código, actualiza la implementación a una versión nueva.
+4. En **Render → servicio web → Environment** guarda `SHEETS_SCRIPT_URL` (la URL `/exec`), `SHEETS_SECRET` (la misma contraseña) y `REPORT_ADMIN_PHONE` (los números autorizados separados por comas, internacionales sin `+` ni espacios). Guarda y despliega el código. No envíes la contraseña por chat. No necesitas variables D1 ni `AUDIT_DIR`.
+5. Prueba una consulta con consentimiento. Desde un número autorizado escribe **dame el informe oficial**. Se envía el enlace estable a la pestaña **Consultas**; la hoja de demostración conserva los permisos existentes en Drive. El bot crea también **Autorizaciones**. Los mensajes pendientes de confirmación de envío por Meta figuran con `Enviado=no`. No edites las columnas de control. Se aplican las cuotas de Apps Script y Sheets; limita los editores y mantén copias privadas. Los datos de un backend anterior no se importan solos.
 
 Antes de activarla, acuerda con el establecimiento quién puede revisar los mensajes, la autorización necesaria para menores y un plazo de borrado (incluidas copias y exportaciones). No hay eliminación automática. Limita el acceso al disco y a la consola a personal autorizado. No uses el registro como única evidencia para sancionar.
 
-**Render Free sin disco: Cloudflare D1.** En el panel de Cloudflare crea una base en **Storage & databases → D1 SQL database**. Copia el Account ID y el Database ID. En **My Profile → API Tokens → Create Custom Token** concede únicamente **Account → D1 → Edit** para la cuenta elegida. En **Render → Environment** guarda `D1_ACCOUNT_ID`, `D1_DATABASE_ID` y `D1_API_TOKEN`. No se necesita Worker, dominio, disco ni `AUDIT_DIR`. No publiques el token. Despliega: al iniciar se crean las tablas sin borrar datos. Si D1 falla no se guardan consultas en un disco temporal como alternativa. Consulta las cuotas vigentes de D1 Free y realiza copias privadas de la base. Una base nueva no contiene datos anteriores: si usaste SQLite, conserva una copia y migra los registros antes de cambiar de backend.
-
-Sin variables D1 se conserva el modo SQLite local o con disco persistente (`AUDIT_DIR`). No apuntes esa variable a una carpeta efímera de Render.
-
 El primer mensaje recibe el aviso, incluso si dice `CONFIRMO`. Antes de aceptar se conserva únicamente el número y el estado pendiente, no las consultas. `NO` explica que el tutor requiere autorización; otra pregunta repite el aviso. Después del aviso, `CONFIRMO` o `ACEPTO` habilitan el tutor desde la siguiente consulta. La decisión se guarda por número en SQLite y sobrevive a reinicios. Las aceptaciones de versiones anteriores estaban en memoria: esos usuarios deberán confirmar una vez tras la actualización.
 
-Con D1, la base externa conserva el historial y los consentimientos entre despliegues. El Excel se genera en memoria bajo demanda con todas las respuestas cuyo envío aceptó Meta. Con SQLite local se conserva además el archivo actualizado en `AUDIT_DIR`. WhatsApp entrega una copia al momento de pedirla, no un documento sincronizado.
+Con Google Drive se actualiza una sola hoja y el enlace no cambia. Los modos de almacenamiento anteriores siguen disponibles para instalaciones existentes.
 
 Solo responde a mensajes entrantes, no inicia conversaciones. Esta versión local procesa los mensajes en serie; el historial y la deduplicación son limitados y se pierden al reiniciar. Para producción usa HTTPS estable, una cola persistente para confirmar los webhooks rápidamente y almacenamiento compartido. Comprueba que el uso previsto de IA esté permitido por las condiciones vigentes de WhatsApp Business antes de abrirlo al público.
 

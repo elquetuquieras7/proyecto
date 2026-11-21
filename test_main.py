@@ -16,7 +16,7 @@ class WebhookTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(main.os.environ, META_APP_SECRET='secret', META_PHONE_NUMBER_ID='123',
                                      META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify',
-                                     AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID=''))
+                                     AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID='', SHEETS_SCRIPT_URL='', SHEETS_SECRET=''))
         with main.audit.database() as db:
             db.executemany('INSERT INTO consent(phone,accepted) VALUES(?,1)', [('456',), ('789',)])
         self.http = self.enterContext(patch('main.urlopen'))
@@ -176,6 +176,28 @@ class WebhookTest(unittest.TestCase):
         with patch.dict(main.os.environ, META_APP_SECRET=''):
             self.assertEqual(self.post()[0], '503 Service Unavailable')
             self.http.assert_not_called()
+
+    @patch.dict(main.os.environ, SHEETS_SECRET='x'*32, REPORT_ADMIN_PHONE='15550001111, 15550001112')
+    @patch('sheets.call')
+    def test_sheets_report(self, bridge):
+        bridge.return_value = 'https://docs.google.com/spreadsheets/d/example/edit#gid=1'
+        self.post('dame el informe oficial', sender='15550001113')
+        bridge.assert_not_called()
+        self.post('dame el informe oficial', sender='15550001112', mid='2')
+        bridge.assert_called_once_with('report')
+        self.assertIn(bridge.return_value, json.loads(self.http.call_args.args[0].data)['text']['body'])
+
+    @patch.dict(main.os.environ, SHEETS_SECRET='x'*32)
+    @patch('main.ask', return_value='respuesta')
+    @patch('sheets.call', side_effect=['notice','thanks','allowed',None,None,None])
+    def test_sheets_conversation(self, bridge, ask):
+        self.post('privado')
+        self.post('confirmo', mid='2')
+        ask.assert_not_called()
+        self.assertNotIn('privado', str(bridge.call_args_list))
+        self.post('consulta', mid='3')
+        self.assertEqual([c.args[0] for c in bridge.call_args_list], ['consent','consent','consent','lookup','save','sent'])
+        self.assertEqual(bridge.call_args_list[-2].kwargs['prompt'], 'consulta')
 
     @patch.dict(main.os.environ, D1_ACCOUNT_ID='a'*32, D1_DATABASE_ID='00000000-0000-0000-0000-000000000000', D1_API_TOKEN='test')
     @patch('audit.storage_folder', side_effect=AssertionError('D1 no debe tocar el disco de Render'))

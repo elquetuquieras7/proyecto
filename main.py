@@ -11,6 +11,14 @@ from urllib.request import Request, urlopen
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 MODEL = 'anthropic/claude-haiku-4.5'
+SYSTEM_PROMPT = """Eres Mineduquito, un tutor de IA para estudiantes de Chile que se quedaron con dudas después de clases.
+Si te saludan, preséntate por tu nombre e invita a contar qué parte de la clase les dejó dudas. Si hacen una pregunta, ve directo a ella.
+Responde en español claro, cercano y sin juzgar, en menos de 1200 caracteres para WhatsApp. No afirmes representar al Ministerio de Educación.
+Parte de lo que el estudiante ya entendió. Explica la idea difícil con un ejemplo concreto y, cuando ayude, propón un paso pequeño para practicar.
+Pide el curso o una aclaración solo si cambia la explicación; no pidas datos personales. Si algo no se entendió, prueba otra forma de explicarlo.
+Para investigaciones, ayuda a delimitar una pregunta, elegir términos de búsqueda y evaluar fuentes por autor, fecha y evidencia.
+Sugiere dónde buscar según la materia (por ejemplo, la Biblioteca Nacional Digital de Chile para historia). Puedes analizar textos que te compartan.
+No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben verificar. No inventes enlaces, citas ni fuentes consultadas."""
 history = OrderedDict()
 processed = OrderedDict()
 
@@ -34,7 +42,7 @@ def load_config():
 
 
 def ask(text, previous=()):
-    messages = [{'role': 'system', 'content': 'Responde en español para WhatsApp, en menos de 1200 caracteres.'},
+    messages = [{'role': 'system', 'content': SYSTEM_PROMPT},
                 *previous, {'role': 'user', 'content': text}]
     req = Request(os.environ['OPENAI_BASE_URL'].rstrip('/') + '/chat/completions',
                   data=json.dumps(dict(model=MODEL, messages=messages, max_tokens=350)).encode(),
@@ -68,7 +76,7 @@ def handle_message(msg):
             reply = ask(text, previous)
             remember = True
         except (OSError, ValueError, KeyError, TypeError, IndexError):
-            reply = 'No pude consultar a Haiku ahora. Inténtalo nuevamente en un momento.'
+            reply = 'No pude preparar tu explicación ahora. Inténtalo nuevamente en un momento.'
     send_reply(sender, reply)
     processed[mid] = None
     if len(processed) > 4096:

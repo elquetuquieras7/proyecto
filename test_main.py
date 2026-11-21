@@ -30,6 +30,16 @@ class WebhookTest(unittest.TestCase):
         body = b''.join(main.app(env, lambda code, headers: status.append(code)))
         return status[0], body
 
+    @patch.dict(main.os.environ, OPENAI_BASE_URL='https://example.test', OPENAI_API_KEY='test')
+    def test_mineduquito_prompt(self):
+        self.http.return_value.__enter__.return_value = io.BytesIO(b'{"choices":[{"message":{"content":"Claro"}}]}')
+        previous = [{'role': 'user', 'content': 'Tengo una duda de historia.'}]
+        self.assertEqual(main.ask('¿Dónde puedo investigar?', previous), 'Claro')
+        messages = json.loads(self.http.call_args.args[0].data)['messages']
+        self.assertEqual(messages[0]['role'], 'system')
+        self.assertIn('Mineduquito', messages[0]['content'])
+        self.assertEqual(messages[1:], previous + [{'role': 'user', 'content': '¿Dónde puedo investigar?'}])
+
     @patch('main.ask', return_value='¡Hola! <&>')
     def test_conversation(self, ask):
         status, body = self.post()

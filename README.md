@@ -1,4 +1,6 @@
-# WhatsApp Cloud API + Claude Haiku
+# Mineduquito: tutor escolar por WhatsApp con Claude Haiku
+
+Mineduquito ayuda a estudiantes a resolver dudas después de clases y a orientar investigaciones escolares. Su estilo de tutoría se configura en `SYSTEM_PROMPT` en `main.py`. Puede explicar conceptos y analizar textos que comparta el estudiante; no navega por internet ni se presenta como un canal oficial del Mineduc.
 
 La persona escribe al número de WhatsApp Business y recibe la respuesta en ese chat. Meta transporta los mensajes; el endpoint compatible con OpenAI de IET Chile genera la respuesta con `anthropic/claude-haiku-4.5`. Al modelo solo se envían el texto y hasta cuatro intercambios recientes del contacto, no el número como metadato. Python 3.11+, sin dependencias externas.
 

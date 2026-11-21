@@ -7,8 +7,8 @@ body{background:radial-gradient(ellipse at top right,#d9ede7,transparent 48%),#f
 <header><small>AULA DIGITAL &nbsp; / &nbsp; CHILE</small><h1>MINIEDUQUITO</h1><p>Tu espacio para preguntar, comprender y aprender.</p></header>
 <main><div class="bar justify-between"><span class="tag">Privacidad por diseño</span><button class="alt" id="cloud">Arquitectura Cloud 5M</button></div>
 <p id="status" role="status" aria-live="polite"></p>
-<section id="gate" class="panel"><div><span class="eyebrow">BIENVENIDA AL AULA</span><h2>¿Qué te gustaría entender mejor?</h2><p>Trae una duda de clases y trabajémosla paso a paso.</p><p class="hint">Al entrar se registran tu centro educativo, teléfono, una referencia protegida de tu RUT y tus futuras consultas y respuestas. No guardamos el RUT legible ni enviamos tus datos de ingreso al tutor.</p></div>
-<form id="login"><label>Centro educativo<input id="center" maxlength="140" autocomplete="organization" placeholder="Nombre de tu colegio o liceo" required></label><label>RUT<input id="rut" maxlength="40" autocomplete="off" placeholder="Tu RUT" required></label><label>Teléfono<input id="phone" type="tel" maxlength="32" autocomplete="tel" placeholder="+56 9 1234 5678" required></label><button>Entrar al chat →</button></form></section>
+<section id="gate" class="panel"><div><span class="eyebrow">BIENVENIDA AL AULA</span><h2>¿Qué te gustaría entender mejor?</h2><p>Trae una duda de clases y trabajémosla paso a paso.</p><p class="hint">Al entrar se registran tu establecimiento, nombre, una referencia protegida de tu RUT y tus futuras consultas y respuestas. No guardamos el RUT legible ni enviamos tus datos de ingreso al tutor.</p></div>
+<form id="login"><label>Establecimiento educativo<input id="center" maxlength="140" autocomplete="organization" placeholder="Nombre de tu colegio o liceo" required></label><label>RUT<input id="rut" maxlength="40" autocomplete="off" placeholder="Tu RUT" required></label><label>Nombre<input id="name" maxlength="100" autocomplete="name" placeholder="Tu nombre" required></label><button>Entrar al chat →</button></form></section>
 <section id="work" hidden><div class="panel"><div class="bar justify-between"><h2 id="profile"></h2><button id="leave" class="alt">Salir del aula</button></div><p id="mode"></p><nav class="bar" aria-label="Espacios del aula"><button data-pane="desk">Estudiante</button><button data-pane="teacher">Vista profesor</button><button data-pane="forensic">Verificador de marca de agua</button></nav></div>
 <section id="desk" class="panel"><span class="eyebrow">ESPACIO DEL ESTUDIANTE</span><h2>Conversación con tu tutor</h2><div id="badges" class="bar"></div><p class="hint">Cuenta qué entendiste o elige una idea para empezar.</p><div class="bar" id="prompts"></div><div id="chatlog" aria-live="polite"></div><form id="chat"><label>Tu consulta<textarea id="message" required maxlength="2000" placeholder="¿Qué duda te quedó después de clases?" aria-describedby="keys"></textarea></label><div class="bar justify-between"><small id="keys">Enter para enviar · Shift + Enter para una nueva línea</small><button id="send">Enviar consulta</button></div></form></section>
 <section id="teacher" class="panel" hidden><h2>Motor de políticas docentes</h2><p id="scope"></p><label>Clave docente<input type="password" id="teacherKey" autocomplete="off"></label><div id="switches"></div><p class="hint">Los cambios se validan en el servidor y se aplican al aula general.</p></section>
@@ -54,10 +54,10 @@ function pane(name){for(const id of ['desk','teacher','forensic'])$(id).hidden=n
 $('login').onsubmit=async e=>{
   e.preventDefault();if(loginBusy)return;loginBusy=true;notice();const submit=$('login').querySelector('button');submit.disabled=true;
   try{
-    const phone=$('phone').value.trim(),raw=$('rut').value.trim(),center=$('center').value.trim();
-    if(!phone||!raw||!center)throw Error('Completa los tres campos para ingresar.');
+    const name=$('name').value.trim(),raw=$('rut').value.trim(),center=$('center').value.trim();
+    if(!name||!raw||!center)throw Error('Completa los tres campos para ingresar.');
     const hash=hex(await crypto.subtle.digest('SHA-256',enc.encode('AulIA:v1:'+(cleanRut(raw)||raw))));
-    const {student,session}=await api('login',{phone,hash,center});ctx={student,session,turns:[]};await refresh();
+    const {student,session}=await api('login',{name,hash,center});ctx={student,session,turns:[]};await refresh();
     $('login').reset();$('gate').hidden=true;$('work').hidden=false;$('profile').textContent=center;
     $('mode').textContent='Sesión de aprendizaje';$('scope').textContent='Políticas del aula general';
     $('prompts').replaceChildren(...suggestions.map(q=>btn(q,()=>{$('message').value=q;$('message').focus()})));

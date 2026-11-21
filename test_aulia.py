@@ -14,7 +14,7 @@ class AuliaTest(unittest.TestCase):
             'AULIA_SECRET': 'x'*32, 'AULIA_TEACHER_KEY':'docente'}, clear=True))
         self.model = self.enterContext(patch('main.ask', new=Mock(return_value='¿Qué evidencia identificas?')))
         self.session = ''
-        status, login = self.call('login', {'hash':'a'*64,'phone':'+56 9 1234 5678','center':'Liceo de Prueba'})
+        status, login = self.call('login', {'hash':'a'*64,'name':'Ana Soto','center':'Liceo de Prueba'})
         self.assertEqual(status, '200 OK')
         self.session = login['session']
 
@@ -57,24 +57,34 @@ class AuliaTest(unittest.TestCase):
 
     def test_registration_without_class_key(self):
         with main.audit.database() as db:
-            self.assertEqual(db.execute('SELECT phone,rut_token FROM web_contacts').fetchall(),
-                             [('56912345678', self.session.split('.')[0])])
-        self.assertEqual(self.call('login', {'phone':' ', 'hash':'a'*64, 'center':'Liceo'})[0], '400 Bad Request')
-        self.assertEqual(self.call('login', {'phone':'56912345678', 'hash':'a'*64, 'center':'  '})[0], '400 Bad Request')
+            self.assertEqual(db.execute('SELECT name,rut_token FROM web_named_enrollments').fetchall(),
+                             [('Ana Soto', self.session.split('.')[0])])
+        self.assertEqual(self.call('login', {'name':' ', 'hash':'a'*64, 'center':'Liceo'})[0], '400 Bad Request')
+        self.assertEqual(self.call('login', {'name':'Ana', 'hash':'a'*64, 'center':'  '})[0], '400 Bad Request')
         self.model.return_value = 'Soy Claude.'
         _, reply = self.call('chat', {'message':'¿Quién eres?'})
         self.assertIn('MINIEDUQUITO', reply['text'])
         self.assertNotIn('Claude', reply['text'])
-        self.assertNotIn('56912345678',str(self.model.call_args))
+        self.assertNotIn('Ana Soto',str(self.model.call_args))
         self.assertNotIn('Liceo de Prueba',str(self.model.call_args))
         with main.audit.database() as db:
-            self.assertEqual(db.execute('SELECT center,phone,question,reply FROM web_enrollments e JOIN web_consultations c ON e.id=c.enrollment').fetchone(),
-                             ('Liceo de Prueba','56912345678','¿Quién eres?',reply['text']))
+            self.assertEqual(db.execute('SELECT center,name,question,reply FROM web_named_enrollments e JOIN web_consultations c ON e.id=c.enrollment').fetchone(),
+                             ('Liceo de Prueba','Ana Soto','¿Quién eres?',reply['text']))
 
     def test_html_is_public_without_configuration(self):
         with patch.dict(os.environ,AULIA_SECRET=''):
             for url in ('/','/aulia'):
                 result = main.app({'PATH_INFO':url,'REQUEST_METHOD':'GET'},lambda s,h:self.assertEqual(s,'200 OK'))
-                self.assertIn(b'Centro educativo',result[0])
+                self.assertIn(b'Establecimiento educativo',result[0])
+                self.assertNotIn(b'id="phone"',result[0])
                 self.assertNotIn(b'id="demos"',result[0])
-            self.assertEqual(self.call('state',{})[0],'503 Service Unavailable')
+            status, data = self.call('login',{})
+            self.assertEqual(status,'503 Service Unavailable')
+            self.assertIn('AULA-CONFIG',data['error'])
+
+    def test_storage_unavailable(self):
+        with patch('audit.database', side_effect=OSError('dato privado')):
+            status, data = self.call('login',{'hash':'b'*64,'name':'Ana','center':'Liceo'})
+        self.assertEqual(status,'503 Service Unavailable')
+        self.assertIn('AULA-REGISTRO',data['error'])
+        self.assertNotIn('dato privado',data['error'])

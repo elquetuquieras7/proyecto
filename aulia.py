@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -42,22 +43,22 @@ def pack(meta):
 def api(path, p, bearer, model, tutor_prompt):
     key = os.getenv('AULIA_SECRET', '')
     if len(key) < 32:
-        raise Refusal('503 Service Unavailable', 'El aula no está disponible. Inténtalo más tarde.')
+        logging.warning('AULA-CONFIG: AULIA_SECRET ausente o demasiado corto')
+        raise Refusal('503 Service Unavailable', 'AULA-CONFIG: falta configurar la clave interna del aula en Render.')
     if path == 'login':
-        phone = re.sub(r'[\s().-]', '', p['phone'])
+        name = ' '.join(p.get('name', '').split())
         center = ' '.join(p.get('center', '').split())
         if not 1 <= len(center) <= 140:
             raise Refusal('400 Bad Request', 'Escribe el nombre de tu centro educativo (hasta 140 caracteres).')
-        if not re.fullmatch(r'\+?[0-9]{7,15}', phone) or not re.fullmatch('[0-9a-f]{64}', p['hash']):
+        if not 1 <= len(name) <= 100:
+            raise Refusal('400 Bad Request', 'Escribe tu nombre (hasta 100 caracteres).')
+        if not re.fullmatch('[0-9a-f]{64}', p['hash']):
             raise ValueError
         student = sign(key, 'estudiante', p['hash'])[:32]
-        enrollment = sign(key, 'registro', pack([student, phone.lstrip('+'), center]))
+        enrollment = sign(key, 'registro-nombre', pack([student, name, center]))
         with audit.database() as db:
-            # No sobrescribir registros históricos con nombre ni vincular un número declarado a WhatsApp.
-            db.execute('CREATE TABLE IF NOT EXISTS web_contacts (rut_token TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY(rut_token,phone))')
-            db.execute('INSERT OR IGNORE INTO web_contacts(rut_token,phone) VALUES(?,?)', (student, phone.lstrip('+')))
-            db.execute('CREATE TABLE IF NOT EXISTS web_enrollments (id TEXT PRIMARY KEY, rut_token TEXT NOT NULL, phone TEXT NOT NULL, center TEXT NOT NULL)')
-            db.execute('INSERT OR IGNORE INTO web_enrollments VALUES(?,?,?,?)', (enrollment, student, phone.lstrip('+'), center))
+            db.execute('CREATE TABLE IF NOT EXISTS web_named_enrollments (id TEXT PRIMARY KEY, rut_token TEXT NOT NULL, name TEXT NOT NULL, center TEXT NOT NULL)')
+            db.execute('INSERT OR IGNORE INTO web_named_enrollments VALUES(?,?,?,?)', (enrollment, student, name, center))
             db.execute('CREATE TABLE IF NOT EXISTS web_consultations (enrollment TEXT NOT NULL, question TEXT NOT NULL, reply TEXT NOT NULL, source TEXT NOT NULL, created TEXT NOT NULL)')
         body = '.'.join((student, 'general', 'general', str(int(time.time()) + 14400), enrollment))
         return {'session': body + '.' + sign(key, 'sesión', body), 'student': student}
@@ -144,6 +145,7 @@ def serve(env, start, model, tutor_prompt):
     except (TypeError, KeyError, ValueError, AttributeError):
         status, data = '400 Bad Request', b'{"error":"Solicitud no valida."}'
     except (OSError, sqlite3.Error):
-        status, data = '503 Service Unavailable', b'{"error":"Servicio no disponible."}'
+        logging.warning('AULA-REGISTRO: servicio de persistencia no disponible')
+        status, data = '503 Service Unavailable', b'{"error":"AULA-REGISTRO: no se pudo acceder al registro del aula."}'
     start(status, [('Content-Type', mime), ('Content-Length', str(len(data))), ('Cache-Control', 'no-store'), ('Referrer-Policy','no-referrer')])
     return [data]

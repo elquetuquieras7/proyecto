@@ -9,6 +9,7 @@ import sqlite3
 import secrets
 import unicodedata
 import audit
+import aulia
 import sheets
 from collections import OrderedDict
 from pathlib import Path
@@ -65,8 +66,8 @@ def load_config():
         raise SystemExit('META_PHONE_NUMBER_ID debe ser el ID numérico del teléfono')
 
 
-def ask(text, previous=()):
-    messages = [{'role': 'system', 'content': SYSTEM_PROMPT},
+def ask(text, previous=(), *, system=SYSTEM_PROMPT):
+    messages = [{'role': 'system', 'content': system},
                 *previous, {'role': 'user', 'content': text}]
     req = Request(os.environ['OPENAI_BASE_URL'].rstrip('/') + '/chat/completions',
                   data=json.dumps(dict(model=MODEL, messages=messages, max_tokens=350)).encode(),
@@ -289,6 +290,9 @@ def mark_processed(mid):
 
 
 def app(env, start):
+    if env['PATH_INFO'] in ('/', '/aulia', '/aulia/', '/index.html') or env['PATH_INFO'].startswith('/api/'):
+        return aulia.serve(env, start, ask)
+
     def respond(status, data=b'', mime='text/plain'):
         start(status, [('Content-Type', mime), ('Content-Length', str(len(data)))])
         return [data]

@@ -1,3 +1,10 @@
+## AulIA Chile: aula web independiente
+
+En el mismo dominio de Render, `/` y `/aulia` sirven `index.html`; `/whatsapp` mantiene su webhook. También se puede abrir el HTML como demo local en un navegador moderno. Tras cargar la página, las tres demos funcionan sin API: reglas, pistas, cuota local, copia y verificación durante la sesión. Tailwind usa CDN; hay estilos de respaldo en el archivo. Si el proveedor de IA se queda sin crédito, el servidor devuelve una guía pedagógica firmada. Sin acceso al servidor, usa **Salir → Acceso rápido demo**: no se eluden bloqueos del aula conectada.
+
+Para habilitar **aula conectada** añade en Render `AULIA_SECRET` (secreto aleatorio privado de al menos 32 caracteres), `AULIA_CLASS_KEY` (clave de ingreso para la clase) y `AULIA_TEACHER_KEY` (otra clave privada, solo docentes). Despliega y abre `/aulia`. No reutilices claves de Meta/Turso. Se reutilizan el proveedor de IA y la base configurable en `audit.database()`; la web crea tablas separadas para políticas por RBD y cuota diaria UTC. No guarda conversaciones ni mezcla el informe de WhatsApp. El hash del RUT se vuelve a seudonimizar con HMAC en el servidor. La firma vincula contenido, token, RBD, fecha UTC y origen; eliminar la marca impide verificarla. Rotar el secreto invalida sesiones y firmas anteriores.
+
+Este laboratorio no verifica matrícula: el RUT comprueba formato/dígito, las claves son compartidas y los perfiles demo no representan alumnos reales. Antes de abrirlo masivamente: integrar identidad y permisos institucionales, revisar tratamiento de datos de menores, límites globales de gasto y realizar pruebas de carga. El monitor 5M es un diseño, no infraestructura desplegada. Catálogo de ejemplo: Directorio Oficial EE 2026, Datos Abiertos Mineduc (RBD 1192, 705 y 59).
 # Mineduquito: tutor escolar por WhatsApp con Claude Haiku
 
 Mineduquito ayuda a estudiantes a resolver dudas después de clases y a orientar investigaciones escolares. Su estilo de tutoría se configura en `SYSTEM_PROMPT` en `main.py`. Puede explicar conceptos y analizar textos que comparta el estudiante; no navega por internet ni se presenta como un canal oficial del Mineduc.

@@ -5,6 +5,7 @@ import sqlite3
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -48,6 +49,25 @@ def export(destination):
             for values in db.execute('SELECT phone,prompt,reply FROM messages WHERE sent=1 ORDER BY rowid'):
                 xml.write(row(values))
             xml.write(b'</sheetData></worksheet>')
+
+
+def refresh_report():
+    folder = Path(os.environ['AUDIT_DIR'])
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = folder / 'informe-oficial.xlsx'
+    if target.exists() and not (folder / 'mensajes.sqlite3').is_file():
+        raise OSError('Falta la base del registro; no se reemplazará el informe existente')
+    with NamedTemporaryFile(dir=folder, suffix='.tmp', delete=False) as temp:
+        pending = Path(temp.name)
+    try:
+        with pending.open('wb') as stream:
+            export(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
+    return target
 
 
 if __name__ == '__main__':

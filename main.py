@@ -1,7 +1,6 @@
 """Chat de WhatsApp Cloud API con Claude Haiku, sin dependencias externas."""
 
 import hmac
-import io
 import json
 import os
 import re
@@ -99,15 +98,14 @@ def official_report(sender):
     if not os.getenv('AUDIT_DIR'):
         send_reply(sender, 'El registro escolar no está activo; no hay un informe disponible.')
         return
-    filename = 'informe-oficial.xlsx'
+    report = audit.refresh_report()
+    filename = report.name
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     boundary = secrets.token_hex(24)
-    with io.BytesIO() as stream:
-        audit.export(stream)
-        prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n'
-                  f'--{boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\n{mime}\r\n'
-                  f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n')
-        data = prefix.encode() + stream.getvalue() + f'\r\n--{boundary}--\r\n'.encode()
+    prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n'
+              f'--{boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\n{mime}\r\n'
+              f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n')
+    data = prefix.encode() + report.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
     with urlopen(meta_request('media', data, f'multipart/form-data; boundary={boundary}'), timeout=30) as response:
         media_id = json.load(response).get('id')
     if not isinstance(media_id, str) or not media_id:
@@ -142,6 +140,7 @@ def handle_message(msg):
         with audit.database() as db:
             saved = db.execute('SELECT reply,sent FROM messages WHERE id=?', (mid,)).fetchone()
         if saved and saved[1]:
+            audit.refresh_report()
             return
     if saved:
         reply = saved[0]
@@ -159,6 +158,7 @@ def handle_message(msg):
     if logging:
         with audit.database() as db:
             db.execute('UPDATE messages SET sent=1 WHERE id=?', (mid,))
+        audit.refresh_report()
     mark_processed(mid)
     if remember:
         history[sender] = (previous + [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])[-8:]

@@ -97,13 +97,28 @@ class WebhookTest(unittest.TestCase):
             main.processed.clear()
             self.post('=1+1 <&>', mid='3')
             ask.assert_called_once()
-            path = Path(folder, 'informe.xlsx')
-            main.audit.export(path)
+            path = Path(folder, 'informe-oficial.xlsx')
             with ZipFile(path) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
                                  ['Número', 'Prompt', 'Respuesta', '456', '=1+1 <&>', 'Soy MINEDUQUITO. ¿Practicamos?'])
                 self.assertFalse(sheet.findall('.//{*}f'))
+            main.processed.clear()
+            main.notified.clear()
+            main.history.clear()
+            self.post('hola de nuevo', mid='4')
+            self.post('ACEPTO', mid='5')
+            self.post('segunda consulta', mid='6')
+            self.assertEqual(list(Path(folder).glob('*.xlsx')), [path])
+            with ZipFile(path) as book:
+                sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                self.assertEqual([row[1].find('.//{*}t').text for row in sheet.findall('.//{*}row')],
+                                 ['Prompt', '=1+1 <&>', 'segunda consulta'])
+            original = path.read_bytes()
+            with patch('audit.export', side_effect=OSError), self.assertRaises(OSError):
+                main.audit.refresh_report()
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse(list(Path(folder).glob('*.tmp')))
 
     @patch('main.ask')
     def test_report_document(self, ask):

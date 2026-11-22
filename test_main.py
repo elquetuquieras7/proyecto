@@ -2,6 +2,8 @@ import hmac
 import io
 import json
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -274,13 +276,40 @@ class WebhookTest(unittest.TestCase):
             self.post('2° medio', mid='curso')
             requests.reset_mock()
             self.post('dos más dos', mid='3')
-            self.assertEqual(requests.call_count, 4)  # perfil, guardar, reservar y confirmar envío
+            self.assertEqual(requests.call_count, 3)  # perfil, guardar/reservar y confirmar envío
             main.processed.clear()
             self.post('dos más dos', mid='3')
             ask.assert_called_once()
             with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([n.text for n in sheet.findall('.//{*}t')], ['Teléfono','Nombre','Curso','Pregunta','Respuesta','456','Ana Soto','2° medio','dos más dos','cuatro'])
+            self.http.side_effect = TimeoutError
+            self.assertEqual(self.post('nueva pregunta', mid='incierto')[0], '503 Service Unavailable')
+            attempts = self.http.call_count
+            main.processed.clear()
+            self.assertEqual(self.post('nueva pregunta', mid='incierto')[0], '200 OK')
+            self.assertEqual(self.http.call_count, attempts)
+            self.assertEqual(db.execute("SELECT sent FROM messages WHERE id='incierto'").fetchone(), (-1,))
+
+    def test_parallel_students_serial_turns(self):
+        first, release = threading.Event(), threading.Event()
+        def handle(msg, sender):
+            if msg['id'] == 'first':
+                first.set()
+                self.assertTrue(release.wait(4))
+            return msg['id']
+        other = next(str(i) for i in range(1000) if hash(str(i)) % 128 != hash('456') % 128)
+        with patch('main._handle_message', side_effect=handle), ThreadPoolExecutor(max_workers=3) as pool:
+            a = pool.submit(main.handle_message, {'from':'456','id':'first'})
+            try:
+                self.assertTrue(first.wait(2))
+                b = pool.submit(main.handle_message, {'from':'456','id':'second'})
+                pool.submit(main.handle_message, {'from':other,'id':'independent'}).result(timeout=2)
+                self.assertFalse(b.done())
+            finally:
+                release.set()
+            a.result(timeout=2)
+            b.result(timeout=2)
 
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32, REPORT_ADMIN_PHONE='15550001111, 15550001112')
     @patch('sheets.call')

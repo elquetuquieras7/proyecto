@@ -8,15 +8,17 @@ import re
 import sqlite3
 import secrets
 import time
+import threading
 import unicodedata
 import audit
 import sheets
 from collections import OrderedDict
 from pathlib import Path
+from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from wsgiref.simple_server import WSGIRequestHandler, make_server
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 MODEL = 'gpt-6.2-sol'
 SYSTEM_PROMPT = """Eres MINEDUQUITO, un tutor de IA para estudiantes de Chile que se quedaron con dudas después de clases.
@@ -28,9 +30,14 @@ Parte de lo que el estudiante ya entendió. Explica la idea difícil con un ejem
 Pide el curso o una aclaración solo si cambia la explicación; no pidas datos personales. Si algo no se entendió, prueba otra forma de explicarlo.
 Para investigaciones, ayuda a delimitar una pregunta, elegir términos de búsqueda y evaluar fuentes por autor, fecha y evidencia.
 Sugiere dónde buscar según la materia (por ejemplo, la Biblioteca Nacional Digital de Chile para historia). Puedes analizar textos que te compartan.
-No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben verificar. No inventes enlaces, citas ni fuentes consultadas."""
+No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben verificar. No inventes enlaces, citas ni fuentes consultadas. 
+solo puedes acceder a internet en tiempo real si no encuentras fuentes de ningun libro oficil de confianza y en cosas basicas como preguntar fecha, hora, clima, etc y siempre la fuente mas confiable posible"""
+
 history = OrderedDict()
 processed = OrderedDict()
+cache_lock = threading.Lock()
+# Serializar turnos del mismo alumno sin mantener un diccionario ilimitado de locks.
+sender_locks = tuple(threading.Lock() for _ in range(128))
 MAX_MESSAGE_AGE = 600
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
 NOTICE = ('Soy MINEDUQUITO. ¿Cuál es tu nombre y apellido? Por ejemplo: Juan Ruiz. '
@@ -112,7 +119,7 @@ class SkipDelivery(Exception):
     pass
 
 
-def reserve_delivery(mid, timestamp):
+def reserve_delivery(mid, timestamp, record=None):
     if int(time.time()) - timestamp > MAX_MESSAGE_AGE:
         raise SkipDelivery
     if sheets.enabled():
@@ -120,7 +127,12 @@ def reserve_delivery(mid, timestamp):
     else:
         owner = secrets.token_hex(16)
         with audit.database() as db:
-            if audit.turso_enabled():
+            if record is not None:
+                # -1: intento reservado antes de enviar. Si el resultado es ambiguo no se repite.
+                won = db.execute('''INSERT OR IGNORE INTO messages(id,phone,prompt,reply,sent)
+                    SELECT ?,?,?,?,-1 WHERE NOT EXISTS (SELECT 1 FROM wa_dispatch WHERE id=?) RETURNING id''',
+                    (mid, *record, mid)).fetchone()
+            elif audit.turso_enabled():
                 won = db.execute('INSERT OR IGNORE INTO wa_dispatch(id,owner) VALUES(?,?) RETURNING id', (mid,owner)).fetchone()
             else:
                 db.execute('INSERT OR IGNORE INTO wa_dispatch(id,owner) VALUES(?,?)', (mid,owner))
@@ -196,6 +208,9 @@ def registration_course(text):
 
 
 def consent_reply(sender, mid, text, snapshot=None):
+    if snapshot and snapshot[2] and snapshot[6] and mid not in (snapshot[3],snapshot[4],snapshot[7],snapshot[8]):
+        if registration_name(snapshot[2]) and registration_course(snapshot[6]):
+            return None
     answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
     reject = answer == 'rechazo' or answer.split()[:1] == ['no']
     name = None if reject else registration_name(text)
@@ -252,11 +267,20 @@ def consent_reply(sender, mid, text, snapshot=None):
 
 
 def handle_message(msg):
+    sender = msg.get('from')
+    if not isinstance(sender, str) or not sender:
+        return
+    with sender_locks[hash(sender) % len(sender_locks)]:
+        _handle_message(msg, sender)
+
+
+def _handle_message(msg, sender):
     started = time.monotonic()
     model_seconds = 0.0
-    mid, sender = msg.get('id'), msg.get('from')
-    if not mid or not sender or mid in processed:
-        return
+    mid = msg.get('id')
+    with cache_lock:
+        if not mid or mid in processed:
+            return
     stamp = str(msg.get('timestamp', ''))
     if not re.fullmatch(r'[0-9]{1,12}', stamp) or not -60 <= int(time.time()) - int(stamp) <= MAX_MESSAGE_AGE:
         logging.info('Webhook ignorado: marca de tiempo ausente, inválida o fuera de ventana')
@@ -272,7 +296,7 @@ def handle_message(msg):
                 c.phone,c.course,c.notice_id,c.confirmation,m.reply,m.sent FROM (SELECT ? AS phone,? AS mid) i
                 LEFT JOIN wa_dispatch d ON d.id=i.mid LEFT JOIN students s ON s.phone=i.phone
                 LEFT JOIN student_courses c ON c.phone=i.phone LEFT JOIN messages m ON m.id=i.mid''', (sender,mid)).fetchone()
-            seen = snapshot[0]
+            seen = snapshot[0] or snapshot[10] in (-1, 1)
     if seen:
         return
     delivery = (mid, int(stamp))
@@ -288,7 +312,8 @@ def handle_message(msg):
         mark_processed(mid)
         return
     text = raw_text.strip()[:4000]
-    previous = history.get(sender, [])
+    with cache_lock:
+        previous = history.get(sender, [])
     remember = False
     reply = 'Por ahora solo puedo leer texto. ¿Qué quieres consultar?'
     saved = None
@@ -313,6 +338,8 @@ def handle_message(msg):
         model_seconds = time.monotonic() - model_start
     if is_text and not saved and sheets.enabled():
         sheets.call('save', mid=mid, phone=sender, prompt=raw_text, reply=reply)
+    elif is_text and not saved and audit.turso_enabled():
+        delivery += ((sender, raw_text, reply),)
     elif is_text and not saved:
         with audit.database() as db:
             db.execute('INSERT INTO messages(id,phone,prompt,reply) VALUES(?,?,?,?)',
@@ -330,16 +357,18 @@ def handle_message(msg):
             audit.refresh_report()
     mark_processed(mid)
     if remember:
-        history[sender] = (previous + [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])[-8:]
-        history.move_to_end(sender)
-        if len(history) > 256:
-            history.popitem(last=False)
+        with cache_lock:
+            history[sender] = (previous + [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])[-8:]
+            history.move_to_end(sender)
+            if len(history) > 256:
+                history.popitem(last=False)
 
 
 def mark_processed(mid):
-    processed[mid] = None
-    if len(processed) > 4096:
-        processed.popitem(last=False)
+    with cache_lock:
+        processed[mid] = None
+        if len(processed) > 4096:
+            processed.popitem(last=False)
 
 
 def app(env, start):
@@ -402,6 +431,24 @@ class WebhookHandler(WSGIRequestHandler):
         self.log_message('%s %s', self.command, code)
 
 
+class ConcurrentWebhookServer(ThreadingMixIn, WSGIServer):
+    slots = threading.BoundedSemaphore(8)
+
+    def process_request(self, request, client_address):
+        self.slots.acquire()
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 if __name__ == '__main__':
     load_config()
     try:
@@ -413,6 +460,7 @@ if __name__ == '__main__':
         raise SystemExit(f'No se puede iniciar el registro escolar: {exc}') from None
     host = os.getenv('BIND_HOST', '127.0.0.1')
     port = int(os.getenv('PORT', '8000'))
-    with make_server(host, port, app, handler_class=WebhookHandler) as server:
+    server_class = ConcurrentWebhookServer if audit.turso_enabled() and not sheets.enabled() else WSGIServer
+    with make_server(host, port, app, server_class=server_class, handler_class=WebhookHandler) as server:
         print(f'Webhook escuchando en {host}:{port}/whatsapp', flush=True)
         server.serve_forever()

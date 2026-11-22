@@ -156,17 +156,8 @@ def send_reply(sender, reply, delivery):
     send_message(sender, 'text', {'body': reply}, delivery)
 
 
-REPORT_REQUEST = re.compile(
-    r'(?:por favor,? )?(?:dame|env[ií]ame|m[aá]ndame|mu[eé]strame|'
-    r'(?:me puedes|puedes) (?:dar(?:me)?|enviar(?:me)?|mostrar(?:me)?)) '
-    r'(?:(?:el|tu) (?:informe oficial|registro (?:de prompts|completo|del chatbot))|'
-    r'la plantilla de registros del chatbot)(?:,? por favor)?'
-)
-
-
 def is_report_request(text):
-    phrase = ' '.join(unicodedata.normalize('NFC', text).casefold().split()).strip('¿?¡!. ')
-    return REPORT_REQUEST.fullmatch(phrase) is not None
+    return ' '.join(text.casefold().split()).strip('¿?¡!. ') == 'dame el informe oficial'
 
 
 def official_report(sender, delivery):

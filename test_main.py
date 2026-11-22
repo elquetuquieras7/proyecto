@@ -207,7 +207,9 @@ class WebhookTest(unittest.TestCase):
     def test_report_document(self, ask):
         with TemporaryDirectory() as folder, patch.dict(main.os.environ, AUDIT_DIR=folder, REPORT_ADMIN_PHONE='15550001111'):
             self.http.return_value.__enter__.return_value = io.BytesIO(b'{"id":"media-1"}')
-            self.assertEqual(self.post('DAME EL INFORME OFICIAL', sender='15550001111')[0], '200 OK')
+            with self.assertLogs(level='WARNING') as logs:
+                self.assertEqual(self.post('«*DAME EL INFORME OFICIAL*»\u200e', sender='15550001111')[0], '200 OK')
+            self.assertIn('Informe oficial: documento aceptado por Meta', logs.records[-1].getMessage())
             upload, message = [call.args[0] for call in self.http.call_args_list]
             self.assertTrue(upload.full_url.endswith('/123/media'))
             with ZipFile(io.BytesIO(upload.data)) as book:

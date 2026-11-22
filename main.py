@@ -157,23 +157,30 @@ def send_reply(sender, reply, delivery):
 
 
 def is_report_request(text):
-    return ' '.join(text.casefold().split()).strip('¿?¡!. ') == 'dame el informe oficial'
+    # Al copiar desde un chat pueden llegar comillas, negritas o marcas invisibles.
+    text = unicodedata.normalize('NFKC', text).translate({0x200b: None, 0x200e: None, 0x200f: None, 0xfeff: None})
+    return ' '.join(text.casefold().split()).strip('¿?¡!. *`_~"\'«»“”') == 'dame el informe oficial'
 
 
 def official_report(sender, delivery):
     admins = {item.strip() for item in os.getenv('REPORT_ADMIN_PHONE', '').split(',')}
     if not re.fullmatch(r'[1-9][0-9]{6,14}', sender) or sender not in admins:
+        logging.warning('Informe oficial: acceso denegado')
         send_reply(sender, 'No tienes autorización para solicitar ese informe.', delivery)
         return
     if sheets.enabled():
+        logging.warning('Informe oficial: consultando Sheets')
         link = sheets.call('report')
         if not isinstance(link, str) or not re.fullmatch(r'https://docs\.google\.com/spreadsheets/d/[\w-]+/edit(?:#gid=\d+)?', link):
             raise OSError('Enlace del informe no válido')
         send_reply(sender, 'Informe oficial: ' + link, delivery)
+        logging.warning('Informe oficial: enlace aceptado por Meta')
         return
     try:
+        logging.warning('Informe oficial: preparando Excel')
         report = audit.report_bytes()
     except (OSError, sqlite3.Error):
+        logging.warning('Informe oficial: error al leer el registro')
         send_reply(sender, 'No pude acceder al informe. Revisa en Render la conexión a la base de datos o el disco persistente.', delivery)
         return
     filename = 'informe-oficial.xlsx'
@@ -183,11 +190,13 @@ def official_report(sender, delivery):
               f'--{boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\n{mime}\r\n'
               f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n')
     data = prefix.encode() + report + f'\r\n--{boundary}--\r\n'.encode()
+    logging.warning('Informe oficial: subiendo Excel a Meta')
     with open_meta(meta_request('media', data, f'multipart/form-data; boundary={boundary}'), timeout=30) as response:
         media_id = json.load(response).get('id')
     if not isinstance(media_id, str) or not media_id:
         raise OSError('Meta no confirmó la subida del documento')
     send_message(sender, 'document', {'id': media_id, 'filename': filename}, delivery)
+    logging.warning('Informe oficial: documento aceptado por Meta')
 
 
 def registration_name(text):

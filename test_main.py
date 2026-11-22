@@ -45,7 +45,12 @@ class WebhookTest(unittest.TestCase):
         self.http.return_value.__enter__.return_value = io.BytesIO(b'{"choices":[{"message":{"content":"Claro"}}]}')
         previous = [{'role': 'user', 'content': 'Tengo una duda de historia.'}]
         self.assertEqual(main.ask('¿Dónde puedo investigar?', previous), 'Claro')
-        messages = json.loads(self.http.call_args.args[0].data)['messages']
+        payload = json.loads(self.http.call_args.args[0].data)
+        self.assertEqual(payload['model'], 'gpt-6.2-sol')
+        self.assertNotIn('max_tokens', payload)
+        self.assertGreater(payload['max_completion_tokens'], 0)
+        self.assertEqual(main.visible_reply('Soy GPT-6.2 Sol de OpenAI'), main.IDENTITY)
+        messages = payload['messages']
         self.assertEqual(messages[0]['role'], 'system')
         self.assertIn('MINEDUQUITO', messages[0]['content'])
         self.assertEqual(messages[1:], previous + [{'role': 'user', 'content': '¿Dónde puedo investigar?'}])

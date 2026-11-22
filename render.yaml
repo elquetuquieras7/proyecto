@@ -6,8 +6,6 @@ services:
     buildCommand: python -m unittest -v
     startCommand: python main.py
     envVars:
-      - key: AULIA_SECRET
-        generateValue: true
       - key: TURSO_DATABASE_URL
         sync: false
       - key: TURSO_AUTH_TOKEN

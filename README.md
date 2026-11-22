@@ -1,10 +1,3 @@
-## MINIEDUQUITO: aula web independiente
-
-En el mismo dominio de Render, `/` y `/aulia` sirven el aula conectada; `/whatsapp` mantiene su webhook. No existe acceso demo ni máximo diario impuesto por la web. Envía con Enter o el botón; Shift + Enter inserta un salto de línea. El servidor usa `anthropic/claude-sonnet-4.5` para la web y conserva el modelo anterior en WhatsApp. Si el proveedor usa otro identificador para Sonnet, configura `WEB_SONNET_MODEL`. La clave del proveedor necesita acceso al modelo; si falla, el chat identifica la respuesta como respaldo pedagógico.
-
-Para habilitar el aula configura `AULIA_SECRET` (secreto estable de al menos 32 caracteres) y `AULIA_TEACHER_KEY` (solo docentes). El estudiante ingresa con establecimiento, RUT y nombre declarados. La web usa `audit.database()`: en la misma Turso de WhatsApp, `web_named_enrollments` asocia establecimiento, nombre y referencia protegida del RUT; `web_consultations` guarda preguntas, respuestas, origen y fecha con ese registro. Las tablas anteriores y el informe WhatsApp no cambian. No se envían los campos de registro al proveedor del modelo. Las sesiones web antiguas deben volver a ingresar. No publiques estas tablas ni expongas el token de Turso al navegador.
-
-Los datos son declarados, no acreditan identidad ni matrícula. Las políticas docentes siguen siendo del aula general. Antes de abrir el aula masivamente revisa el tratamiento de datos de menores, permisos de lectura, retención y límites globales de tráfico y gasto. El monitor 5M es un diseño de referencia.
 # Mineduquito: tutor escolar por WhatsApp
 
 Mineduquito ayuda a estudiantes a resolver dudas después de clases y a orientar investigaciones escolares. Su estilo de tutoría se configura en `SYSTEM_PROMPT` en `main.py`. Puede explicar conceptos y analizar textos que comparta el estudiante; no navega por internet ni se presenta como un canal oficial del Mineduc.
@@ -14,7 +7,7 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
 ## Conectar el número
 
 1. En tu app de Meta for Developers configura WhatsApp. En **WhatsApp → Configuración de la API**, identifica el **ID del número de teléfono** (no el número visible ni el ID de la cuenta de negocio). Si usas el número de prueba, añade y verifica tu teléfono como destinatario de prueba.
-2. Junto al script, configura `.env` con una línea `NOMBRE=valor` por variable. Conserva `OPENAI_BASE_URL` y `OPENAI_API_KEY` para Haiku. Añade:
+2. Configura `OPENAI_BASE_URL=https://api.openai.com/v1` y `OPENAI_API_KEY` con una clave de un proyecto de OpenAI con acceso a `gpt-6.2-sol`. Si usas otro proveedor, comprueba que admita ese identificador y Chat Completions antes de desplegar. Usa las variables de entorno de Render o, solo para desarrollo local, `.env`. No subas claves a GitHub. Añade:
 
    | Variable | Valor |
    | --- | --- |

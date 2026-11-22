@@ -148,23 +148,29 @@ class WebhookTest(unittest.TestCase):
             with ZipFile(path) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
-                                 ['Teléfono', 'Nombre', 'Curso', 'Pregunta', '456', 'Juan Ruiz', '7° básico B', '=1+1 <&>'])
+                                 ['Teléfono', 'Nombre', 'Curso', 'Pregunta', 'Respuesta', '456', 'Juan Ruiz', '7° básico B', '=1+1 <&>', 'Soy MINEDUQUITO. ¿Practicamos?'])
                 widths = [float(col.get('width')) for col in sheet.findall('.//{*}col')]
                 self.assertGreaterEqual(widths[0], 20)
                 self.assertGreater(widths[3], widths[0])
                 styles = ElementTree.fromstring(book.read('xl/styles.xml')).find('{*}cellXfs')
-                phone, _, _, question = sheet.findall('.//{*}row')[1]
+                phone, _, _, question, reply = sheet.findall('.//{*}row')[1]
+                self.assertEqual(reply.get('s'), question.get('s'))
                 self.assertEqual(phone.get('t'), 'inlineStr')
                 self.assertEqual(styles[int(question.get('s'))].find('{*}alignment').get('wrapText'), '1')
                 self.assertFalse(sheet.findall('.//{*}f'))
             main.processed.clear()
             main.history.clear()
+            ask.return_value = '=Una explicación <&>\n' + 'Otro ejemplo. ' * 30
             self.post('segunda consulta', mid='6')
             self.assertEqual(list(Path(folder).glob('*.xlsx')), [path])
             with ZipFile(path) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([row[3].find('.//{*}t').text for row in sheet.findall('.//{*}row')],
                                  ['Pregunta', '=1+1 <&>', 'segunda consulta'])
+                _, short, long = sheet.findall('.//{*}row')
+                self.assertGreater(float(long.get('ht')), float(short.get('ht')))
+                self.assertEqual(long[4].find('.//{*}t').text, ask.return_value)
+                self.assertEqual(long[4].get('t'), 'inlineStr')
             original = path.read_bytes()
             with patch('audit.export', side_effect=OSError), self.assertRaises(OSError):
                 main.audit.refresh_report()
@@ -274,7 +280,7 @@ class WebhookTest(unittest.TestCase):
             ask.assert_called_once()
             with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
-                self.assertEqual([n.text for n in sheet.findall('.//{*}t')], ['Teléfono','Nombre','Curso','Pregunta','456','Ana Soto','2° medio','dos más dos'])
+                self.assertEqual([n.text for n in sheet.findall('.//{*}t')], ['Teléfono','Nombre','Curso','Pregunta','Respuesta','456','Ana Soto','2° medio','dos más dos','cuatro'])
 
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32, REPORT_ADMIN_PHONE='15550001111, 15550001112')
     @patch('sheets.call')
@@ -327,7 +333,7 @@ class WebhookTest(unittest.TestCase):
             with ZipFile(io.BytesIO(main.audit.report_bytes())) as book:
                 sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
                 self.assertEqual([node.text for node in sheet.findall('.//{*}t')],
-                                 ['Teléfono', 'Nombre', 'Curso', 'Pregunta', '456', 'Ana Soto', '2° medio', 'consulta registrada'])
+                                 ['Teléfono', 'Nombre', 'Curso', 'Pregunta', 'Respuesta', '456', 'Ana Soto', '2° medio', 'consulta registrada', 'Respuesta de prueba'])
         with patch('audit.urlopen', side_effect=TimeoutError):
             self.assertEqual(self.post('otro mensaje', mid='4')[0], '503 Service Unavailable')
         disk.assert_not_called()

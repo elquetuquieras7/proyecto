@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import sys
+import textwrap
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -125,8 +126,10 @@ def export(destination):
         cells = []
         for col, value in enumerate(values):
             clean = re.sub(r'[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]', '', value)
-            cells.append(f'<c t="inlineStr" s="{int(col == 3)}"><is><t xml:space="preserve">' + escape(clean) + '</t></is></c>')
-        return ('<row>' + ''.join(cells) + '</row>').encode()
+            cells.append(f'<c t="inlineStr" s="{int(col >= 3)}"><is><t xml:space="preserve">' + escape(clean) + '</t></is></c>')
+        lines = max(sum(max(1, len(textwrap.wrap(line, width=80))) for line in text.split('\n')) for text in values[3:])
+        height = min(409, max(30, lines * 16 + 4))
+        return (f'<row ht="{height}" customHeight="1">' + ''.join(cells) + '</row>').encode()
 
     ns = 'http://schemas.openxmlformats.org/'
     sheet = ns + 'spreadsheetml/2006/main'
@@ -146,11 +149,11 @@ def export(destination):
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''')
         book.writestr('xl/workbook.xml', f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Consultas" sheetId="1" r:id="rId1"/></sheets></workbook>')
         with book.open('xl/worksheets/sheet1.xml', 'w') as xml:
-            xml.write(f'<worksheet xmlns="{sheet}"><sheetFormatPr defaultRowHeight="30"/><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="30" customWidth="1"/><col min="3" max="3" width="20" customWidth="1"/><col min="4" max="4" width="90" customWidth="1"/></cols><sheetData>'.encode())
-            xml.write(row(('Teléfono', 'Nombre', 'Curso', 'Pregunta')))
+            xml.write(f'<worksheet xmlns="{sheet}"><sheetFormatPr defaultRowHeight="30"/><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="30" customWidth="1"/><col min="3" max="3" width="20" customWidth="1"/><col min="4" max="5" width="90" customWidth="1"/></cols><sheetData>'.encode())
+            xml.write(row(('Teléfono', 'Nombre', 'Curso', 'Pregunta', 'Respuesta')))
             last = 0
             while True:
-                rows = list(db.execute("SELECT m.rowid,m.phone,COALESCE(s.name,''),COALESCE(c.course,''),m.prompt FROM messages m LEFT JOIN students s ON m.phone=s.phone LEFT JOIN student_courses c ON m.phone=c.phone WHERE m.sent=1 AND m.rowid>? ORDER BY m.rowid LIMIT 50", (last,)))
+                rows = list(db.execute("SELECT m.rowid,m.phone,COALESCE(s.name,''),COALESCE(c.course,''),m.prompt,m.reply FROM messages m LEFT JOIN students s ON m.phone=s.phone LEFT JOIN student_courses c ON m.phone=c.phone WHERE m.sent=1 AND m.rowid>? ORDER BY m.rowid LIMIT 50", (last,)))
                 for last, *values in rows:
                     xml.write(row(values))
                 if len(rows) < 50:

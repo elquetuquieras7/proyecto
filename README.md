@@ -37,7 +37,7 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
 
 Antes de activarla, acuerda con el establecimiento quién puede revisar los mensajes, la autorización necesaria para menores y un plazo de borrado (incluidas copias y exportaciones). No hay eliminación automática. Limita el acceso al disco y a la consola a personal autorizado. No uses el registro como única evidencia para sancionar.
 
-El primer mensaje explica el registro y pide nombre y apellido. Después pregunta el curso (por ejemplo, `7° básico B` o `segundo medio`). A quienes ya tienen nombre registrado solo les pide el curso pendiente. No se requiere confirmación separada. El saludo, el nombre y el curso no se tratan como preguntas. El Excel conserva el historial y muestra **Teléfono, Nombre, Curso y Pregunta**.
+El primer mensaje explica el registro y pide nombre y apellido. Después pregunta el curso (por ejemplo, `7° básico B` o `segundo medio`). A quienes ya tienen nombre registrado solo les pide el curso pendiente. No se requiere confirmación separada. El saludo, el nombre y el curso no se tratan como preguntas. El Excel conserva el historial y muestra **Teléfono, Nombre, Curso, Pregunta y Respuesta**.
 
 Con Google Drive se actualiza una sola hoja y el enlace no cambia. Los modos de almacenamiento anteriores siguen disponibles para instalaciones existentes.
 

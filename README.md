@@ -41,6 +41,6 @@ El primer mensaje explica el registro y pide nombre y apellido. Después pregunt
 
 Con Google Drive se actualiza una sola hoja y el enlace no cambia. Los modos de almacenamiento anteriores siguen disponibles para instalaciones existentes.
 
-Solo responde a mensajes entrantes, no inicia conversaciones. Esta versión local procesa los mensajes en serie; el historial y la deduplicación son limitados y se pierden al reiniciar. Para producción usa HTTPS estable, una cola persistente para confirmar los webhooks rápidamente y almacenamiento compartido. Comprueba que el uso previsto de IA esté permitido por las condiciones vigentes de WhatsApp Business antes de abrirlo al público.
+Solo responde a mensajes entrantes recientes. Descarta estados, reacciones, eventos de sistema y mensajes sin fecha válida o de hace más de 10 minutos. La memoria de conversación se pierde al reiniciar, pero la reserva del identificador de envío persiste en el registro compartido. Se prioriza no duplicar: si Meta no confirma el intento de envío o el proceso se corta después de reservarlo, no se vuelve a enviar por ese evento; el alumno puede escribir un mensaje nuevo. En instalaciones con Sheets también hay que publicar la nueva versión de `Registro.gs`. La protección no controla la hora a la que WhatsApp entrega un mensaje ya aceptado. Para producción usa HTTPS estable y almacenamiento compartido. Comprueba las condiciones vigentes de WhatsApp Business antes de abrirlo al público.
 
 Pruebas locales sin llamadas externas: `python -m unittest -v`.

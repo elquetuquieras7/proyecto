@@ -33,6 +33,12 @@ function doPost(e) {
     }
     let value = null;
     if (p.action === 'report' || p.action === 'init') value = 'https://docs.google.com/spreadsheets/d/' + id + '/edit#gid=' + msgs.getSheetId();
+    else if (['dispatched','reserve'].includes(p.action)) {
+      const ledger = tab('Envíos', ['ID entrante']);
+      const seen = Boolean(find(ledger,1,p.mid));
+      if (p.action === 'reserve' && !seen) write(ledger,ledger.getLastRow()+1,1,[p.mid]);
+      value = p.action === 'reserve' ? !seen : seen;
+    }
     else if (['profile','name','course'].includes(p.action)) {
       const row = find(cons,1,p.phone);
       if (!row) {write(cons,cons.getLastRow()+1,1,[p.phone,'',p.mid,'']); value = 'notice';}

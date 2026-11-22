@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import secrets
+import time
 import unicodedata
 import audit
 import sheets
@@ -30,6 +31,7 @@ Sugiere dónde buscar según la materia (por ejemplo, la Biblioteca Nacional Dig
 No tienes búsqueda web en tiempo real: distingue lo que sabes de lo que deben verificar. No inventes enlaces, citas ni fuentes consultadas."""
 history = OrderedDict()
 processed = OrderedDict()
+MAX_MESSAGE_AGE = 600
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
 NOTICE = ('Soy MINEDUQUITO. ¿Cuál es tu nombre y apellido? Por ejemplo: Juan Ruiz. '
           'Al enviarlo autorizas que guardemos tu teléfono, nombre, curso, preguntas y mis respuestas para revisión educativa. '
@@ -106,32 +108,54 @@ def open_meta(req, timeout):
         raise MetaUnavailable(' fallo_de_red') from None
 
 
-def send_message(sender, kind, payload):
+class SkipDelivery(Exception):
+    pass
+
+
+def reserve_delivery(mid, timestamp):
+    if int(time.time()) - timestamp > MAX_MESSAGE_AGE:
+        raise SkipDelivery
+    if sheets.enabled():
+        won = sheets.call('reserve', mid=mid) is True
+    else:
+        owner = secrets.token_hex(16)
+        with audit.database() as db:
+            if audit.turso_enabled():
+                won = db.execute('INSERT OR IGNORE INTO wa_dispatch(id,owner) VALUES(?,?) RETURNING id', (mid,owner)).fetchone()
+            else:
+                db.execute('INSERT OR IGNORE INTO wa_dispatch(id,owner) VALUES(?,?)', (mid,owner))
+                won = db.execute('SELECT owner FROM wa_dispatch WHERE id=?', (mid,)).fetchone()[0] == owner
+    if not won:
+        raise SkipDelivery
+
+
+def send_message(sender, kind, payload, delivery):
     body = {'messaging_product': 'whatsapp', 'to': sender, 'type': kind, kind: payload}
     req = meta_request('messages', json.dumps(body).encode(), 'application/json')
+    reserve_delivery(*delivery)
     with open_meta(req, timeout=9):
         pass
 
 
-def send_reply(sender, reply):
-    send_message(sender, 'text', {'body': reply})
+def send_reply(sender, reply, delivery):
+    send_message(sender, 'text', {'body': reply}, delivery)
 
 
-def official_report(sender):
+def official_report(sender, delivery):
     admins = {item.strip() for item in os.getenv('REPORT_ADMIN_PHONE', '').split(',')}
     if not re.fullmatch(r'[1-9][0-9]{6,14}', sender) or sender not in admins:
-        send_reply(sender, 'No tienes autorización para solicitar ese informe.')
+        send_reply(sender, 'No tienes autorización para solicitar ese informe.', delivery)
         return
     if sheets.enabled():
         link = sheets.call('report')
         if not isinstance(link, str) or not re.fullmatch(r'https://docs\.google\.com/spreadsheets/d/[\w-]+/edit(?:#gid=\d+)?', link):
             raise OSError('Enlace del informe no válido')
-        send_reply(sender, 'Informe oficial: ' + link)
+        send_reply(sender, 'Informe oficial: ' + link, delivery)
         return
     try:
         report = audit.report_bytes()
     except (OSError, sqlite3.Error):
-        send_reply(sender, 'No pude acceder al informe. Revisa en Render la conexión a la base de datos o el disco persistente.')
+        send_reply(sender, 'No pude acceder al informe. Revisa en Render la conexión a la base de datos o el disco persistente.', delivery)
         return
     filename = 'informe-oficial.xlsx'
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -144,7 +168,7 @@ def official_report(sender):
         media_id = json.load(response).get('id')
     if not isinstance(media_id, str) or not media_id:
         raise OSError('Meta no confirmó la subida del documento')
-    send_message(sender, 'document', {'id': media_id, 'filename': filename})
+    send_message(sender, 'document', {'id': media_id, 'filename': filename}, delivery)
 
 
 def registration_name(text):
@@ -171,7 +195,7 @@ def registration_course(text):
     return None
 
 
-def consent_reply(sender, mid, text):
+def consent_reply(sender, mid, text, snapshot=None):
     answer = ' '.join(text.casefold().split()).strip('¡!¿?. ')
     reject = answer == 'rechazo' or answer.split()[:1] == ['no']
     name = None if reject else registration_name(text)
@@ -193,29 +217,34 @@ def consent_reply(sender, mid, text):
             raise OSError('Estado de autorización no válido')
         return replies[state]
     with audit.database() as db:
-        state = db.execute('SELECT name,notice_id,confirmation FROM students WHERE phone=?', (sender,)).fetchone()
-        if state is None:
+        # La lectura inicial incluye el perfil; no repetir consultas remotas por cada turno.
+        state = snapshot[1:5]
+        if state[0] is None:
             db.execute('INSERT INTO students(phone,notice_id) VALUES(?,?)', (sender,mid))
             return NOTICE
-        if state[1] == mid:
+        if state[2] == mid:
             return NOTICE
-        if state[0]:
-            info = db.execute('SELECT course,notice_id,confirmation FROM student_courses WHERE phone=?', (sender,)).fetchone()
-            if not info:
+        if state[1] and registration_name(state[1]):
+            info = snapshot[5:9]
+            if info[0] is None:
                 db.execute('INSERT INTO student_courses(phone,notice_id) VALUES(?,?)', (sender, mid))
                 return COURSE_NOTICE
-            if mid in (state[2], info[1]):
+            if mid in (state[3], info[2]):
                 return COURSE_NOTICE
-            if info[0]:
-                return THANKS if info[2] == mid else None
+            if info[1] and registration_course(info[1]):
+                return THANKS if info[3] == mid else None
             course = registration_course(text)
             if not course:
                 return COURSE_NOTICE
             db.execute('UPDATE student_courses SET course=?, confirmation=? WHERE phone=?', (course, mid, sender))
             return THANKS
+        if state[1]:
+            # Perfil antiguo con un solo nombre: avisar antes de interpretar texto como nombre.
+            db.execute('UPDATE students SET name=NULL,notice_id=?,confirmation=NULL WHERE phone=?', (mid,sender))
+            return NOTICE
         if name:
             db.execute('UPDATE students SET name=?, confirmation=? WHERE phone=?', (name, mid, sender))
-            db.execute('INSERT OR IGNORE INTO student_courses(phone,notice_id) VALUES(?,?)', (sender, mid))
+            db.execute('INSERT OR REPLACE INTO student_courses(phone,notice_id) VALUES(?,?)', (sender, mid))
             return COURSE_NOTICE
         if reject:
             return DECLINED
@@ -223,18 +252,39 @@ def consent_reply(sender, mid, text):
 
 
 def handle_message(msg):
+    started = time.monotonic()
+    model_seconds = 0.0
     mid, sender = msg.get('id'), msg.get('from')
     if not mid or not sender or mid in processed:
         return
+    stamp = str(msg.get('timestamp', ''))
+    if not re.fullmatch(r'[0-9]{1,12}', stamp) or not -60 <= int(time.time()) - int(stamp) <= MAX_MESSAGE_AGE:
+        logging.info('Webhook ignorado: marca de tiempo ausente, inválida o fuera de ventana')
+        return
+    if msg.get('type') not in ('text','image','audio','video','document','sticker','contacts','location'):
+        return
+    snapshot = None
+    if sheets.enabled():
+        seen = sheets.call('dispatched', mid=mid)
+    else:
+        with audit.database() as db:
+            snapshot = db.execute('''SELECT d.owner,s.phone,s.name,s.notice_id,s.confirmation,
+                c.phone,c.course,c.notice_id,c.confirmation,m.reply,m.sent FROM (SELECT ? AS phone,? AS mid) i
+                LEFT JOIN wa_dispatch d ON d.id=i.mid LEFT JOIN students s ON s.phone=i.phone
+                LEFT JOIN student_courses c ON c.phone=i.phone LEFT JOIN messages m ON m.id=i.mid''', (sender,mid)).fetchone()
+            seen = snapshot[0]
+    if seen:
+        return
+    delivery = (mid, int(stamp))
     if msg.get('type') == 'text' and ' '.join(msg['text']['body'].casefold().split()).strip('¿?¡!.') == 'dame el informe oficial':
-        official_report(sender)
+        official_report(sender, delivery)
         mark_processed(mid)
         return
-    logging = msg.get('type') == 'text'
-    raw_text = msg.get('text', {}).get('body', '') if logging else ''
-    gate = consent_reply(sender, mid, raw_text)
+    is_text = msg.get('type') == 'text'
+    raw_text = msg.get('text', {}).get('body', '') if is_text else ''
+    gate = consent_reply(sender, mid, raw_text, snapshot)
     if gate is not None:
-        send_reply(sender, gate)
+        send_reply(sender, gate, delivery)
         mark_processed(mid)
         return
     text = raw_text.strip()[:4000]
@@ -242,12 +292,11 @@ def handle_message(msg):
     remember = False
     reply = 'Por ahora solo puedo leer texto. ¿Qué quieres consultar?'
     saved = None
-    if logging:
+    if is_text:
         if sheets.enabled():
             saved = sheets.call('lookup', mid=mid)
         else:
-            with audit.database() as db:
-                saved = db.execute('SELECT reply,sent FROM messages WHERE id=?', (mid,)).fetchone()
+            saved = snapshot[9:11] if snapshot[9] is not None else None
         if saved and saved[1]:
             if not sheets.enabled() and not audit.external():
                 audit.refresh_report()
@@ -255,21 +304,26 @@ def handle_message(msg):
     if saved:
         reply = saved[0]
     elif text:
+        model_start = time.monotonic()
         try:
             reply = visible_reply(ask(text, previous))
             remember = True
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             reply = 'No pude preparar tu explicación ahora. Inténtalo nuevamente en un momento.'
-    if logging and not saved and sheets.enabled():
+        model_seconds = time.monotonic() - model_start
+    if is_text and not saved and sheets.enabled():
         sheets.call('save', mid=mid, phone=sender, prompt=raw_text, reply=reply)
-    elif logging and not saved:
+    elif is_text and not saved:
         with audit.database() as db:
             db.execute('INSERT INTO messages(id,phone,prompt,reply) VALUES(?,?,?,?)',
                        (mid, sender, msg['text']['body'], reply))
-    send_reply(sender, reply)
-    if logging and sheets.enabled():
+    send_reply(sender, reply, delivery)
+    elapsed = time.monotonic() - started
+    if elapsed >= 3:
+        logging.warning('Respuesta lenta: modelo=%.2fs resto_hasta_aceptacion_Meta=%.2fs', model_seconds, elapsed-model_seconds)
+    if is_text and sheets.enabled():
         sheets.call('sent', mid=mid)
-    elif logging:
+    elif is_text:
         with audit.database() as db:
             db.execute('UPDATE messages SET sent=1 WHERE id=?', (mid,))
         if not audit.external():
@@ -326,7 +380,10 @@ def app(env, start):
                     if (change.get('field') == 'messages' and
                             value.get('metadata', {}).get('phone_number_id') == os.environ['META_PHONE_NUMBER_ID']):
                         for msg in value.get('messages', []):
-                            handle_message(msg)
+                            try:
+                                handle_message(msg)
+                            except SkipDelivery:
+                                continue
     except (TypeError, AttributeError, ValueError):
         return respond('400 Bad Request')
     except MetaUnavailable as exc:

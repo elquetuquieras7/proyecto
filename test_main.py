@@ -19,15 +19,20 @@ class WebhookTest(unittest.TestCase):
                                      META_GRAPH_VERSION='v23.0', META_ACCESS_TOKEN='test', META_VERIFY_TOKEN='verify',
                                      AUDIT_DIR=self.enterContext(TemporaryDirectory()), D1_API_TOKEN='', D1_DATABASE_ID='', D1_ACCOUNT_ID='', SHEETS_SCRIPT_URL='', SHEETS_SECRET='', TURSO_DATABASE_URL='', TURSO_AUTH_TOKEN=''))
         with main.audit.database() as db:
-            db.executemany('INSERT INTO students(phone,name) VALUES(?,?)', [('456','Ana'), ('789','Luis')])
+            db.executemany('INSERT INTO students(phone,name) VALUES(?,?)', [('456','Ana Soto'), ('789','Luis Pérez')])
             db.executemany('INSERT INTO student_courses(phone,course) VALUES(?,?)', [('456','2° medio'), ('789','8° básico')])
         self.http = self.enterContext(patch('main.urlopen'))
         main.history.clear()
         main.processed.clear()
 
-    def post(self, text='hola', signed=True, sender='456', mid='1'):
+    def post(self, text='hola', signed=True, sender='456', mid='1', age=0, kind='text', status=False):
         value = {'metadata': {'phone_number_id': '123'}, 'messages': [
-            {'id': mid, 'from': sender, 'type': 'text', 'text': {'body': text}}]}
+            {'id': mid, 'from': sender, 'type': kind, 'text': {'body': text}}]}
+        if age is not None:
+            value['messages'][0]['timestamp'] = str(int(main.time.time())-age)
+        if status:
+            value.pop('messages')
+            value['statuses'] = [{'id':mid,'status':'delivered'}]
         data = json.dumps({'object': 'whatsapp_business_account', 'entry': [
             {'changes': [{'field': 'messages', 'value': value}]}]}).encode()
         signature = 'sha256=' + hmac.digest(b'secret', data, 'sha256').hex()
@@ -89,6 +94,37 @@ class WebhookTest(unittest.TestCase):
                'QUERY_STRING': 'hub.mode=subscribe&hub.verify_token=verify&hub.challenge=42'}
         self.assertEqual(self.call(env), ('200 OK', b'42'))
         self.assertEqual(self.call(dict(env, QUERY_STRING='')), ('403 Forbidden', b''))
+
+    @patch('main.ask', return_value='Respuesta')
+    def test_legacy_profile_requires_surname_and_course(self, ask):
+        with main.audit.database() as db:
+            db.execute("UPDATE students SET name='Ana' WHERE phone='456'")
+        for mid, (text, expected) in enumerate([('Hola', main.NOTICE), ('Ana Soto', main.COURSE_NOTICE), ('3° medio', main.THANKS)]):
+            self.assertEqual(self.post(text, mid=str(mid))[0], '200 OK')
+            self.assertEqual(json.loads(self.http.call_args.args[0].data)['text']['body'], expected)
+        ask.assert_not_called()
+        main.processed.clear()
+        self.post('Una pregunta', mid='siguiente')
+        ask.assert_called_once()
+
+    @patch('main.consent_reply')
+    @patch('main.official_report')
+    def test_late_and_non_user_events_are_silent(self, report, consent):
+        for opts in ({'age':7200}, {'age':-3600}, {'age':None}, {'kind':'system'}, {'kind':'reaction'}, {'status':True}):
+            self.assertEqual(self.post('dame el informe oficial', **opts)[0], '200 OK')
+        report.assert_not_called()
+        consent.assert_not_called()
+        self.http.assert_not_called()
+
+    def test_restart_and_ambiguous_delivery(self):
+        self.http.side_effect = TimeoutError
+        self.assertEqual(self.post(sender='1000')[0], '503 Service Unavailable')
+        self.http.side_effect = None
+        main.processed.clear()
+        self.assertEqual(self.post(sender='1000')[0], '200 OK')
+        self.http.assert_called_once()
+        self.post(sender='1000', mid='nuevo')
+        self.assertEqual(self.http.call_count, 2)
 
     @patch('main.ask', return_value='Soy Claude de Anthropic')
     def test_identity(self, ask):
@@ -182,7 +218,7 @@ class WebhookTest(unittest.TestCase):
             self.http.assert_not_called()
             self.post('dame el informe oficial', sender='15550001112')
             self.assertIn('autorización', json.loads(self.http.call_args.args[0].data)['text']['body'])
-            with patch('main.audit.storage_folder', side_effect=OSError):
+            with patch('main.audit.report_bytes', side_effect=OSError):
                 self.post('dame el informe oficial', sender='15550001111', mid='2')
             self.assertIn('disco persistente', json.loads(self.http.call_args.args[0].data)['text']['body'])
             export.assert_not_called()
@@ -225,12 +261,14 @@ class WebhookTest(unittest.TestCase):
             result = {'rows': [[encode(v) for v in row] for row in rows]}
             return io.BytesIO(json.dumps({'results':[{'type':'ok','response':{'type':'execute','result':result}}]}).encode())
 
-        with patch('audit.urlopen', side_effect=pipeline), patch('audit.storage_folder', side_effect=AssertionError):
+        with patch('audit.urlopen', side_effect=pipeline) as requests, patch('audit.storage_folder', side_effect=AssertionError):
             main.audit.initialize()
             self.post('primer mensaje')
             self.post('Ana Soto', mid='2')
             self.post('2° medio', mid='curso')
+            requests.reset_mock()
             self.post('dos más dos', mid='3')
+            self.assertEqual(requests.call_count, 4)  # perfil, guardar, reservar y confirmar envío
             main.processed.clear()
             self.post('dos más dos', mid='3')
             ask.assert_called_once()
@@ -241,16 +279,17 @@ class WebhookTest(unittest.TestCase):
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32, REPORT_ADMIN_PHONE='15550001111, 15550001112')
     @patch('sheets.call')
     def test_sheets_report(self, bridge):
-        bridge.return_value = 'https://docs.google.com/spreadsheets/d/example/edit#gid=1'
+        link = 'https://docs.google.com/spreadsheets/d/example/edit#gid=1'
+        bridge.side_effect = [False,True,False,link,True]
         self.post('dame el informe oficial', sender='15550001113')
-        bridge.assert_not_called()
+        self.assertNotIn('report', [c.args[0] for c in bridge.call_args_list])
         self.post('dame el informe oficial', sender='15550001112', mid='2')
-        bridge.assert_called_once_with('report')
-        self.assertIn(bridge.return_value, json.loads(self.http.call_args.args[0].data)['text']['body'])
+        self.assertEqual([c.args[0] for c in bridge.call_args_list].count('report'), 1)
+        self.assertIn(link, json.loads(self.http.call_args.args[0].data)['text']['body'])
 
     @patch.dict(main.os.environ, SHEETS_SECRET='x'*32)
     @patch('main.ask', return_value='respuesta')
-    @patch('sheets.call', side_effect=['notice','pending','ask_course','pending_course','thanks','allowed',None,None,None])
+    @patch('sheets.call', side_effect=[False,'notice',True,False,'pending','ask_course',True,False,'pending_course','thanks',True,False,'allowed',None,None,True,None])
     def test_sheets_conversation(self, bridge, ask):
         self.post('privado')
         self.post('Ana Soto', mid='2')
@@ -258,8 +297,8 @@ class WebhookTest(unittest.TestCase):
         ask.assert_not_called()
         self.assertNotIn('privado', str(bridge.call_args_list))
         self.post('consulta', mid='3')
-        self.assertEqual([c.args[0] for c in bridge.call_args_list], ['profile','profile','name','profile','course','profile','lookup','save','sent'])
-        self.assertEqual(bridge.call_args_list[-2].kwargs['prompt'], 'consulta')
+        self.assertEqual([c.args[0] for c in bridge.call_args_list if c.args[0] not in ('reserve','dispatched')], ['profile','profile','name','profile','course','profile','lookup','save','sent'])
+        self.assertEqual(bridge.call_args_list[-3].kwargs['prompt'], 'consulta')
 
     @patch.dict(main.os.environ, D1_ACCOUNT_ID='a'*32, D1_DATABASE_ID='00000000-0000-0000-0000-000000000000', D1_API_TOKEN='test')
     @patch('audit.storage_folder', side_effect=AssertionError('D1 no debe tocar el disco de Render'))

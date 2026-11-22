@@ -17,7 +17,8 @@ SCHEMA = ('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, phone TEXT 
           'prompt TEXT NOT NULL, reply TEXT NOT NULL, sent INTEGER DEFAULT 0)',
           'CREATE TABLE IF NOT EXISTS consent (phone TEXT PRIMARY KEY, accepted INTEGER NOT NULL, confirmation TEXT)',
           'CREATE TABLE IF NOT EXISTS students (phone TEXT PRIMARY KEY, name TEXT, notice_id TEXT, confirmation TEXT)',
-          'CREATE TABLE IF NOT EXISTS student_courses (phone TEXT PRIMARY KEY, course TEXT, notice_id TEXT, confirmation TEXT)')
+          'CREATE TABLE IF NOT EXISTS student_courses (phone TEXT PRIMARY KEY, course TEXT, notice_id TEXT, confirmation TEXT)',
+          'CREATE TABLE IF NOT EXISTS wa_dispatch (id TEXT PRIMARY KEY, owner TEXT NOT NULL)')
 
 
 def external():

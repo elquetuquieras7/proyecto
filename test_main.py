@@ -218,13 +218,24 @@ class WebhookTest(unittest.TestCase):
             self.assertEqual(self.http.call_count, 2)
             ask.assert_not_called()
 
+    def test_report_request_phrases(self):
+        for text in ('dame el registro de prompts', 'Dame la plantilla de registros del chatbot',
+                     'dame tu registro completo', '¿Me puedes enviar el informe oficial, por favor?',
+                     '¡MUÉSTRAME   EL REGISTRO DEL CHATBOT!'):
+            with self.subTest(text=text):
+                self.assertTrue(main.is_report_request(text))
+        for text in ('¿Qué es un registro de prompts?', 'Dame el registro completo de temperaturas',
+                     'Explica la frase «dame el informe oficial»'):
+            with self.subTest(text=text):
+                self.assertFalse(main.is_report_request(text))
+
     @patch('main.audit.export')
     @patch('main.ask')
     def test_report_access_control(self, ask, export):
         with patch.dict(main.os.environ, REPORT_ADMIN_PHONE='15550001111'):
             self.assertEqual(self.post('dame el informe oficial', sender='15550001111', signed=False)[0], '403 Forbidden')
             self.http.assert_not_called()
-            self.post('dame el informe oficial', sender='15550001112')
+            self.post('dame tu registro completo', sender='15550001112')
             self.assertIn('autorización', json.loads(self.http.call_args.args[0].data)['text']['body'])
             with patch('main.audit.report_bytes', side_effect=OSError):
                 self.post('dame el informe oficial', sender='15550001111', mid='2')
@@ -318,7 +329,7 @@ class WebhookTest(unittest.TestCase):
         bridge.side_effect = [False,True,False,link,True]
         self.post('dame el informe oficial', sender='15550001113')
         self.assertNotIn('report', [c.args[0] for c in bridge.call_args_list])
-        self.post('dame el informe oficial', sender='15550001112', mid='2')
+        self.post('dame el registro de prompts', sender='15550001112', mid='2')
         self.assertEqual([c.args[0] for c in bridge.call_args_list].count('report'), 1)
         self.assertIn(link, json.loads(self.http.call_args.args[0].data)['text']['body'])
 

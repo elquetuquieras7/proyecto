@@ -156,6 +156,19 @@ def send_reply(sender, reply, delivery):
     send_message(sender, 'text', {'body': reply}, delivery)
 
 
+REPORT_REQUEST = re.compile(
+    r'(?:por favor,? )?(?:dame|env[ií]ame|m[aá]ndame|mu[eé]strame|'
+    r'(?:me puedes|puedes) (?:dar(?:me)?|enviar(?:me)?|mostrar(?:me)?)) '
+    r'(?:(?:el|tu) (?:informe oficial|registro (?:de prompts|completo|del chatbot))|'
+    r'la plantilla de registros del chatbot)(?:,? por favor)?'
+)
+
+
+def is_report_request(text):
+    phrase = ' '.join(unicodedata.normalize('NFC', text).casefold().split()).strip('¿?¡!. ')
+    return REPORT_REQUEST.fullmatch(phrase) is not None
+
+
 def official_report(sender, delivery):
     admins = {item.strip() for item in os.getenv('REPORT_ADMIN_PHONE', '').split(',')}
     if not re.fullmatch(r'[1-9][0-9]{6,14}', sender) or sender not in admins:
@@ -303,7 +316,7 @@ def _handle_message(msg, sender):
     if seen:
         return
     delivery = (mid, int(stamp))
-    if msg.get('type') == 'text' and ' '.join(msg['text']['body'].casefold().split()).strip('¿?¡!.') == 'dame el informe oficial':
+    if msg.get('type') == 'text' and is_report_request(msg['text']['body']):
         official_report(sender, delivery)
         mark_processed(mid)
         return

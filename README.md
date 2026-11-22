@@ -25,6 +25,8 @@ La persona escribe al número de WhatsApp Business y recibe la respuesta en ese 
 
 ### Registro obligatorio para usar el tutor
 
+Los números autorizados pueden pedir el mismo informe con frases como `dame el informe oficial`, `dame el registro de prompts`, `dame la plantilla de registros del chatbot` o `dame tu registro completo`. También se admiten formas como `¿Me puedes enviar el informe oficial, por favor?`. «Plantilla» entrega el informe con datos, no un archivo vacío.
+
 **Registro en Turso (sin Google ni disco de pago en Render).** Crea una base privada en https://turso.tech/ y copia la URL de la base y un token de esa base con permiso de escritura. En el servicio de Render define `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` y `REPORT_ADMIN_PHONE` (números internacionales sin `+`, separados por comas). Deja sin configurar `SHEETS_SCRIPT_URL` y `SHEETS_SECRET`. Despliega el código: al arrancar crea las tablas. Los consentimientos y consultas quedan en la base, no en el disco de Render. El comando `dame el informe oficial` adjunta al chat autorizado el Excel completo; no publica un enlace. No importa historiales anteriores automáticamente. Revisa cuotas, copias de seguridad y autorización institucional antes de usar datos reales.
 
 **Alternativa para instalaciones que ya usan Google Drive:**

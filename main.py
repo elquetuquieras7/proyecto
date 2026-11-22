@@ -40,9 +40,12 @@ cache_lock = threading.Lock()
 sender_locks = tuple(threading.Lock() for _ in range(128))
 MAX_MESSAGE_AGE = 600
 IDENTITY = 'Soy MINEDUQUITO, tu tutor de IA. ¿Qué duda de clases quieres resolver?'
-NOTICE = ('Soy MINEDUQUITO. ¿Cuál es tu nombre y apellido? Por ejemplo: Juan Ruiz. '
-          'Al enviarlo autorizas que guardemos tu teléfono, nombre, curso, preguntas y mis respuestas para revisión educativa. '
-          'Si no estás de acuerdo, responde NO. No envíes información sensible.')
+NOTICE = ('¡Hola! Soy MINEDUQUITO, tu tutor de IA. Si algo no te quedó claro en clases, '
+          'puedo explicártelo con otro ejemplo.\n\n'
+          'Para la revisión educativa, el registro incluye tu teléfono, nombre, curso, tus preguntas y mis respuestas. '
+          'No envíes información sensible.\n\n'
+          'Para usar el tutor, necesitas autorizar este registro. '
+          'Si lo autorizas, envíame tu nombre y apellido (por ejemplo, Juan Ruiz).')
 DECLINED = 'Lo siento, solo puedes usar MINEDUQUITO si autorizas el registro. Si cambias de opinión, envía tu nombre y apellido.'
 THANKS = 'Gracias. Ahora envíame tu pregunta.'
 COURSE_NOTICE = '¿En qué curso estás? Por ejemplo: 7° básico B o 2° medio. Guardaré el curso en tu registro educativo.'
